@@ -1586,6 +1586,4 @@ const JobCardGrid = ({ job, match, applicationState, selected, onSelect, onDelet
     </Link>
   );
 };
-
 export default JobFeed;
-    setHideSuspicious(false);

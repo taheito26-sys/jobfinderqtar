@@ -62,6 +62,13 @@ const MarketInsights = () => {
   }, [user]);
 
   const insights = useMemo(() => buildMarketInsights(jobs, sources), [jobs, sources]);
+  const titleChartData = useMemo(
+    () => insights.topTitles.map((title) => ({
+      ...title,
+      name: title.name.length > 28 ? `${title.name.slice(0, 26)}…` : title.name,
+    })),
+    [insights.topTitles],
+  );
   const topLocationMax = Math.max(1, ...insights.topLocations.map((item) => item.count));
   const topCompanyMax = Math.max(1, ...insights.topCompanies.map((item) => item.count));
 
@@ -149,7 +156,7 @@ const MarketInsights = () => {
           <CardContent>
             <div className="h-[300px]">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={insights.topTitles} layout="vertical" margin={{ left: 4, right: 12, top: 4, bottom: 4 }}>
+                <BarChart data={titleChartData} layout="vertical" margin={{ left: 4, right: 12, top: 4, bottom: 4 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
                   <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10 }} />
                   <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 10 }} />
