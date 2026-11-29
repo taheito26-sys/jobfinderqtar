@@ -676,6 +676,224 @@ async function fetchNaukrigulfRenderedJob(url: string): Promise<Record<string, u
   }
 }
 
+
+/** Strip markdown links/bold and collapse whitespace so lines can be compared as plain text. */
+function cleanMarkdownLine(line: string): string {
+  return line
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normaliseEmploymentType(value: string): string {
+  const text = value.toLowerCase();
+  if (text.includes('part')) return 'part-time';
+  if (text.includes('contract')) return 'contract';
+  if (text.includes('intern')) return 'internship';
+  if (text.includes('temporary')) return 'contract';
+  return 'full-time';
+}
+
+/**
+ * Indeed / GulfTalent / Bayt detail pages are bot-protected: plain fetches get
+ * 401/403. Firecrawl's markdown (or the reader's browser engine) returns clean
+ * structured text, which these parsers turn into a job without needing an AI key.
+ */
+function parseBoardJobMarkdown(url: string, markdown: string): Record<string, unknown> | null {
+  if (!markdown || markdown.length < 400) return null;
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (host.endsWith('indeed.com')) return parseIndeedJobMarkdown(markdown, url);
+  if (host.endsWith('gulftalent.com')) return parseGulfTalentJobMarkdown(markdown, url);
+  if (host.endsWith('bayt.com')) return parseBaytJobMarkdown(markdown, url);
+  return null;
+}
+
+function parseIndeedJobMarkdown(markdown: string, url: string): Record<string, unknown> | null {
+  const lines = markdown.split('\n');
+  const titleIndex = lines.findIndex((line) => /^#{1,5}\s+\S/.test(line.trim()) && !/^#+\s*(Search|Jobs)\s*$/i.test(line.trim()));
+  if (titleIndex < 0) return null;
+  const title = cleanMarkdownLine(lines[titleIndex].replace(/^#+\s*/, ''));
+  if (!title) return null;
+  let company = '';
+  let location = '';
+  let salary = '';
+  let employment = '';
+  for (let i = titleIndex + 1; i < Math.min(titleIndex + 18, lines.length); i += 1) {
+    const raw = lines[i].trim();
+    if (!raw) continue;
+    if (/^#{3,5}\s*Job details/i.test(raw)) break;
+    if (!company) {
+      const companyMatch = raw.match(/^\[([^\]]+)\]\(https?:\/\/[^)]*\/cmp\/[^)]*\)/);
+      if (companyMatch) {
+        company = companyMatch[1].trim();
+        continue;
+      }
+    }
+    const plain = cleanMarkdownLine(raw);
+    if (!plain) continue;
+    if (!salary && /\b(QAR|AED|SAR|USD|KWD|BHD|OMR|EGP)\b/i.test(plain) && /(month|year|week|day|hour)/i.test(plain)) {
+      salary = plain;
+      continue;
+    }
+    if (!employment && /^(full-time|part-time|contract|temporary|internship|permanent|freelance)$/i.test(plain)) {
+      employment = plain;
+      continue;
+    }
+    if (!location && /^[A-Za-z][A-Za-z .,'()\/-]{1,60}$/.test(plain) && !/^(apply|save|share|report)/i.test(plain)) {
+      location = plain;
+    }
+  }
+  const descriptionIndex = lines.findIndex((line) => /^#{3,5}\s*Full job description\s*$/i.test(line.trim()));
+  if (descriptionIndex < 0) return null;
+  const stopPattern = /^(#{2,4}\s*)?(Company and salary information|Similar job categories|Similar jobs nearby|Is there a problem with this job\?|Report this job)\b/i;
+  let descriptionEnd = lines.length;
+  for (let i = descriptionIndex + 1; i < lines.length; i += 1) {
+    if (stopPattern.test(lines[i].trim())) {
+      descriptionEnd = i;
+      break;
+    }
+  }
+  const body = lines.slice(descriptionIndex + 1, descriptionEnd).join('\n').trim();
+  const meta = [
+    location ? `Location: ${location}` : '',
+    salary ? `Salary: ${salary}` : '',
+    employment ? `Employment type: ${employment}` : '',
+  ].filter(Boolean);
+  const description = [meta.join('\n'), body].filter(Boolean).join('\n\n').trim();
+  if (description.length < 200) return null;
+  return {
+    title,
+    company: company || 'Unknown Company',
+    location,
+    remote_type: /remote/i.test(body) ? 'remote' : 'unknown',
+    description,
+    employment_type: normaliseEmploymentType(employment),
+    requirements: [],
+    apply_url: url,
+    source_created_at: null,
+  };
+}
+
+function parseGulfTalentJobMarkdown(markdown: string, url: string): Record<string, unknown> | null {
+  const lines = markdown.split('\n');
+  const titleIndex = lines.findIndex((line) => /^#\s+\S/.test(line.trim()));
+  if (titleIndex < 0) return null;
+  const title = cleanMarkdownLine(lines[titleIndex].replace(/^#\s*/, ''));
+  if (!title) return null;
+  let company = '';
+  const companyIndex = lines.findIndex((line, index) => index > titleIndex && /^##\s+\[[^\]]+\]\(https?:\/\/[^)]*\/companies\//.test(line.trim()));
+  if (companyIndex > 0) company = cleanMarkdownLine(lines[companyIndex].replace(/^##\s*/, ''));
+  let location = '';
+  const locationIndex = lines.findIndex((line, index) => index > Math.max(companyIndex, titleIndex) && /^##\s+/.test(line.trim()) && /\/jobs(\/|$)/.test(line));
+  if (locationIndex > 0) location = cleanMarkdownLine(lines[locationIndex].replace(/^##\s*/, '')).replace(/\s*,\s*/g, ', ');
+  const metaStart = lines.findIndex((line) => /^###\s*Job description\s*\/\s*Role/i.test(line.trim()));
+  const metaLabels = ['Job Type', 'Job Location', 'Nationality', 'Salary', 'Gender', 'Arabic Fluency', 'Job Function', 'Company Industry'];
+  const meta: string[] = [];
+  if (metaStart >= 0) {
+    for (let i = metaStart + 1; i < lines.length; i += 1) {
+      const raw = lines[i].trim();
+      if (/^#{2,4}\s/.test(raw)) break;
+      if (!metaLabels.includes(raw)) continue;
+      let valueIndex = i + 1;
+      while (valueIndex < lines.length && !lines[valueIndex].trim()) valueIndex += 1;
+      const value = (lines[valueIndex] || '').trim();
+      if (value && !/^#{2,4}\s/.test(value)) {
+        meta.push(`${raw}: ${cleanMarkdownLine(value)}`);
+      }
+    }
+  }
+  let bodyStart = lines.findIndex((line) => /^####\s*Job description\s*$/i.test(line.trim()));
+  if (bodyStart < 0) bodyStart = metaStart;
+  if (bodyStart < 0) return null;
+  const stopPattern = /^(#{2,4}\s*)?(About the Company|Apply Now|Explore .* careers)\b/i;
+  let bodyEnd = lines.length;
+  for (let i = bodyStart + 1; i < lines.length; i += 1) {
+    if (stopPattern.test(lines[i].trim())) {
+      bodyEnd = i;
+      break;
+    }
+  }
+  const body = lines.slice(bodyStart + 1, bodyEnd).join('\n').trim();
+  const description = [meta.join('\n'), body].filter(Boolean).join('\n\n').trim();
+  if (description.length < 200) return null;
+  const jobType = meta.find((entry) => entry.startsWith('Job Type:'))?.split(':')[1] || '';
+  const metaLocation = meta.find((entry) => entry.startsWith('Job Location:'))?.split(':').slice(1).join(':').trim() || '';
+  return {
+    title,
+    company: company || 'Unknown Company',
+    location: location || metaLocation,
+    remote_type: 'onsite',
+    description,
+    employment_type: normaliseEmploymentType(jobType),
+    requirements: [],
+    apply_url: url,
+    source_created_at: null,
+  };
+}
+
+function parseBaytJobMarkdown(markdown: string, url: string): Record<string, unknown> | null {
+  const lines = markdown.split('\n');
+  const titleIndex = lines.findIndex((line) => /^#\s+\S/.test(line.trim()));
+  if (titleIndex < 0) return null;
+  const title = cleanMarkdownLine(lines[titleIndex].replace(/^#\s*/, ''));
+  if (!title) return null;
+  let company = '';
+  for (let i = titleIndex + 1; i < Math.min(titleIndex + 6, lines.length); i += 1) {
+    const match = lines[i].trim().match(/^\[([^\]]+)\]\(https?:\/\/[^)]*\/jobs\/[^)]*-jobs\/?\)/);
+    if (match) {
+      company = match[1].trim();
+      break;
+    }
+  }
+  let location = '';
+  const separatorIndex = lines.findIndex((line, index) => index > titleIndex && /^\*\s*\*\s*\*$/.test(line.trim()));
+  if (separatorIndex > 0) {
+    for (let i = separatorIndex + 1; i < lines.length; i += 1) {
+      const raw = lines[i].trim();
+      if (!raw) continue;
+      if (/^#{2,4}\s/.test(raw)) break;
+      if (!raw.includes('](') && !/\d/.test(raw) && raw.length < 40) {
+        location = cleanMarkdownLine(raw);
+        break;
+      }
+    }
+  }
+  const descriptionIndex = lines.findIndex((line) => /^##\s+Job description\s*$/i.test(line.trim()));
+  if (descriptionIndex < 0) return null;
+  let descriptionEnd = lines.length;
+  for (let i = descriptionIndex + 1; i < lines.length; i += 1) {
+    const raw = lines[i].trim();
+    if (/Apply on company site|Email to Friend|Report this job|\[Apply on/i.test(raw)) {
+      descriptionEnd = i;
+      break;
+    }
+  }
+  const body = lines
+    .slice(descriptionIndex + 1, descriptionEnd)
+    .filter((line) => !/This job post has been translated by AI/i.test(line))
+    .join('\n')
+    .trim();
+  const description = [location ? `Location: ${location}` : '', body].filter(Boolean).join('\n\n').trim();
+  if (description.length < 200) return null;
+  return {
+    title,
+    company: company || 'Unknown Company',
+    location,
+    remote_type: /remote/i.test(body) ? 'remote' : 'onsite',
+    description,
+    employment_type: /part[- ]time/i.test(body) ? 'part-time' : /\bcontract/i.test(body) ? 'contract' : 'full-time',
+    requirements: [],
+    apply_url: url,
+    source_created_at: null,
+  };
+}
+
 async function fetchPageText(url: string): Promise<string> {
   const readerUrl = /^https?:\/\//i.test(url) ? `https://r.jina.ai/${url}` : `https://r.jina.ai/http://${url}`;
   const hostname = (() => {
@@ -1458,6 +1676,7 @@ Deno.serve(async (req) => {
         }
       }
 
+      let debugMarkdown = '';
       // === Naukrigulf: Akamai resets plain fetches, so render via the reader's browser engine ===
       if (!extracted && isNaukrigulfJobUrl(formattedUrl)) {
         try {
@@ -1490,20 +1709,10 @@ Deno.serve(async (req) => {
             headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({
               url: formattedUrl,
-              formats: ['markdown', {
-                type: 'json',
-                schema: {
-                  type: 'object',
-                  properties: {
-                    title: { type: 'string' }, company: { type: 'string' },
-                    location: { type: 'string' }, remote_type: { type: 'string', enum: ['remote', 'hybrid', 'onsite', 'unknown'] },
-                    description: { type: 'string' }, salary_min: { type: 'number' }, salary_max: { type: 'number' },
-                    salary_currency: { type: 'string' }, employment_type: { type: 'string' }, seniority_level: { type: 'string' },
-                    requirements: { type: 'array', items: { type: 'string' } }, apply_url: { type: 'string' },
-                  },
-                  required: ['title', 'company'],
-                },
-              }],
+              // The scrape endpoint only accepts string formats here; the old
+              // { type: 'json', schema } object was rejected with HTTP 400
+              // (invalid_value), which made every Firecrawl call fail silently.
+              formats: ['markdown'],
               onlyMainContent: true,
             }),
           });
@@ -1511,6 +1720,7 @@ Deno.serve(async (req) => {
           if (scrapeResponse.ok) {
             const scrapeData = await scrapeResponse.json();
             const md = scrapeData.data?.markdown || scrapeData.markdown || '';
+            debugMarkdown = md;
             // Firecrawl may surface a publishedDate in metadata
             const firecrawlDate = scrapeData.data?.metadata?.publishedDate
               || scrapeData.data?.metadata?.datePublished
@@ -1521,9 +1731,17 @@ Deno.serve(async (req) => {
             // The Firecrawl JSON schema result (ext) is only used as a seed title/company fallback.
             const ext = scrapeData.data?.json || scrapeData.json || {};
             const aiText = md.length >= 200 ? md.substring(0, 12000) : JSON.stringify(ext);
-        const aiResult = await extractJobWithAI(aiText, formattedUrl, userId);
+        // Board-specific deterministic parse first: works without an AI key.
+        const boardJob = parseBoardJobMarkdown(formattedUrl, md);
+        if (boardJob) {
+          job = markNormalizationStatus(boardJob, md.length);
+          extracted = true;
+          firecrawlNote = 'ok';
+          console.log('Firecrawl markdown board parse:', job.title);
+        }
+        const aiResult = extracted ? null : await extractJobWithAI(aiText, formattedUrl, userId);
 
-            if (aiResult.type === 'listing') {
+            if (aiResult?.type === 'listing') {
               // Listing page with individual job URLs
               const jobs = aiResult.jobs.map(j => markNormalizationStatus({
                 ...j,
@@ -1551,7 +1769,7 @@ Deno.serve(async (req) => {
               }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
             }
 
-            if (aiResult.type === 'multiple') {
+            if (aiResult?.type === 'multiple') {
               // Patch firecrawlDate onto any job that lacks source_created_at
               const jobs = aiResult.jobs.map(j => markNormalizationStatus({
                 ...j,
@@ -1577,17 +1795,19 @@ Deno.serve(async (req) => {
               }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
             }
 
-            job = {
-              ...aiResult.job,
-              // Fall back to Firecrawl schema values if AI left these empty
-              title: (aiResult.job.title as string) || ext.title || 'Untitled Job',
-              company: (aiResult.job.company as string) || ext.company || 'Unknown Company',
-              source_created_at: (aiResult.job.source_created_at as string | null) || firecrawlDate || null,
-            };
-            job = markNormalizationStatus(job, md.length);
-            extracted = true;
-            firecrawlNote = 'ok';
-            console.log('Firecrawl + AI extracted:', job.title);
+            if (aiResult) {
+              job = {
+                ...aiResult.job,
+                // Fall back to Firecrawl schema values if AI left these empty
+                title: (aiResult.job.title as string) || ext.title || 'Untitled Job',
+                company: (aiResult.job.company as string) || ext.company || 'Unknown Company',
+                source_created_at: (aiResult.job.source_created_at as string | null) || firecrawlDate || null,
+              };
+              job = markNormalizationStatus(job, md.length);
+              extracted = true;
+              firecrawlNote = 'ok';
+              console.log('Firecrawl + AI extracted:', job.title);
+            }
           } else {
             const bodySnippet = (await scrapeResponse.text().catch(() => '')).slice(0, 200);
             firecrawlNote = `HTTP ${scrapeResponse.status}${bodySnippet ? ` ${bodySnippet}` : ''}`;
@@ -1605,14 +1825,21 @@ Deno.serve(async (req) => {
     if (!extracted) {
       try {
         const pageText = await fetchPageText(formattedUrl);
+        if (debugMode) debugMarkdown = pageText;
         if (pageText.length < 100) {
           const message = `Could not fetch enough content from this page. (Firecrawl: ${firecrawlNote})`;
           return new Response(JSON.stringify({ success: false, error: message, message, fallback: true }), {
             status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
           });
         }
-        const aiResult = await extractJobWithAI(pageText, formattedUrl, userId);
-        if (aiResult.type === 'listing') {
+        const directBoardJob = parseBoardJobMarkdown(formattedUrl, pageText);
+        if (directBoardJob) {
+          job = markNormalizationStatus(directBoardJob, pageText.length);
+          extracted = true;
+          console.log('Direct fetch board parse:', job.title);
+        }
+        const aiResult = extracted ? null : await extractJobWithAI(pageText, formattedUrl, userId);
+        if (aiResult?.type === 'listing') {
           const jobs = aiResult.jobs.map((job) => markNormalizationStatus(job, pageText.length));
           try {
           await recordLedgerSync(supabaseClient as any, userId, 'direct-fetch-listing-scrape', 'web', jobs, {
@@ -1635,7 +1862,7 @@ Deno.serve(async (req) => {
             failed_count: 0,
           }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
         }
-        if (aiResult.type === 'multiple') {
+        if (aiResult?.type === 'multiple') {
           const jobs = aiResult.jobs.map((job) => markNormalizationStatus(job, pageText.length));
           try {
           await recordLedgerSync(supabaseClient as any, userId, 'direct-fetch-scrape', 'web', jobs, {
@@ -1656,13 +1883,15 @@ Deno.serve(async (req) => {
             failed_count: 0,
           }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
         }
-        job = markNormalizationStatus(aiResult.job, pageText.length);
-        extracted = true;
+        if (aiResult) {
+          job = markNormalizationStatus(aiResult.job, pageText.length);
+          extracted = true;
+        }
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e);
         console.error('All extraction methods failed:', msg);
         const message = `${msg || 'Could not extract job data.'} Try using the "Paste Description" tab. (Firecrawl: ${firecrawlNote})`;
-        return new Response(JSON.stringify({ success: false, error: message, message, fallback: true }), {
+        return new Response(JSON.stringify({ success: false, error: message, message, fallback: true, ...(debugMode ? { debug_markdown: debugMarkdown.slice(0, 30000) } : {}) }), {
           status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
