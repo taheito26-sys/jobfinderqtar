@@ -3,7 +3,7 @@ export type AuthDebugInfo = {
   supabaseHost: string | null;
   projectRef: string | null;
   uiAuthMethods: Array<{
-    key: 'password' | 'linkedin_oidc';
+    key: 'password';
     label: string;
     enabledInUi: boolean;
   }>;
@@ -34,7 +34,6 @@ export function getAuthDebugInfo(): AuthDebugInfo {
     projectRef,
     uiAuthMethods: [
       { key: 'password', label: 'Email + password sign-in', enabledInUi: true },
-      { key: 'linkedin_oidc', label: 'Continue with LinkedIn', enabledInUi: true },
     ],
   };
 }
