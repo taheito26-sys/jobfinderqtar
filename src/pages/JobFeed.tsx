@@ -21,6 +21,7 @@ import { toast } from 'sonner';
 import {
   Rss, Plus, MapPin, Building2, Search, Loader2, Zap, Trash2, Globe, Linkedin,
   Filter, X, ChevronDown, Clock, DollarSign, Briefcase, Star, LayoutGrid, List,
+  ChevronLeft, ChevronRight,
   ArrowUpDown, BookmarkPlus, Eye, TrendingUp, Calendar, Hash, BarChart3,
   Archive, RotateCcw, CheckCircle2
 } from 'lucide-react';
@@ -57,6 +58,8 @@ type ViewMode = 'list' | 'grid';
 type SubTab = 'all' | 'remote' | 'onsite' | string; // string for country names
 type ApplicationTab = 'all' | 'applied' | 'follow-up';
 
+const JOBS_PER_PAGE = 10;
+
 const JobFeed = () => {
   const { user } = useAuth();
   const [jobs, setJobs] = useState<any[]>([]);
@@ -77,6 +80,7 @@ const JobFeed = () => {
   const [feedMode, setFeedMode] = useState<FeedMode>('all');
   const [applicationTab, setApplicationTab] = useState<ApplicationTab>('all');
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
+  const [page, setPage] = useState(1);
   const [savedPresets, setSavedPresets] = useState<SavedSearchPreset[]>([]);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [savePresetOpen, setSavePresetOpen] = useState(false);
@@ -653,6 +657,36 @@ const JobFeed = () => {
     });
   }, [applicationFiltered, subTab]);
 
+  // Client-side pagination over the fully filtered list
+  const totalPages = Math.max(1, Math.ceil(subTabFiltered.length / JOBS_PER_PAGE));
+  const safePage = Math.min(page, totalPages);
+  const pagedJobs = useMemo(
+    () => subTabFiltered.slice((safePage - 1) * JOBS_PER_PAGE, safePage * JOBS_PER_PAGE),
+    [subTabFiltered, safePage],
+  );
+  const pageItems = useMemo(() => {
+    const items: (number | 'ellipsis')[] = [];
+    if (totalPages <= 7) {
+      for (let i = 1; i <= totalPages; i++) items.push(i);
+      return items;
+    }
+    items.push(1);
+    if (safePage > 3) items.push('ellipsis');
+    for (let i = Math.max(2, safePage - 1); i <= Math.min(totalPages - 1, safePage + 1); i++) items.push(i);
+    if (safePage < totalPages - 2) items.push('ellipsis');
+    items.push(totalPages);
+    return items;
+  }, [safePage, totalPages]);
+
+  // Reset to the first page whenever the filtered result set changes
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, sortBy, subTab, feedMode, applicationTab, companyFilter, remoteFilter, locationFilter, scoreRange, recommendationFilter, seniorityFilter, industryFilter, sourceFilter, hasSalary, dateFilter, employmentTypeFilter]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [safePage]);
+
   const formatSalary = (min?: number, max?: number, currency?: string) => {
     const fmt = (n: number) => n >= 1000 ? `${Math.round(n / 1000)}K` : n.toString();
     const curr = currency || '';
@@ -1137,6 +1171,7 @@ const JobFeed = () => {
         <div className="flex items-center justify-between mb-3">
           <p className="text-xs text-muted-foreground">
             {subTabFiltered.length} of {feedModeJobs.length} jobs
+            {totalPages > 1 && ` • page ${safePage} of ${totalPages}`}
             {feedMode !== 'all' && ` • ${feedMode}`}
             {subTab !== 'all' && ` • ${subTab === 'remote' ? 'Remote' : subTab === 'onsite' ? 'On-site/Hybrid' : subTab}`}
             {activeFilterCount > 0 && ` • ${activeFilterCount} filter${activeFilterCount > 1 ? 's' : ''} active`}
@@ -1189,7 +1224,7 @@ const JobFeed = () => {
         />
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {subTabFiltered.map(job => (
+          {pagedJobs.map(job => (
             <JobCardGrid
               key={job.id}
               job={job}
@@ -1208,7 +1243,7 @@ const JobFeed = () => {
         </div>
       ) : (
         <div className="space-y-2">
-          {subTabFiltered.map(job => (
+          {pagedJobs.map(job => (
             <JobCardList
               key={job.id}
               job={job}
@@ -1225,6 +1260,41 @@ const JobFeed = () => {
             />
           ))}
         </div>
+      )}
+
+      {!loading && subTabFiltered.length > JOBS_PER_PAGE && (
+        <nav className="flex items-center justify-center gap-1.5 mt-6" aria-label="Job feed pagination">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={safePage === 1}
+            onClick={() => setPage(Math.max(1, safePage - 1))}
+          >
+            <ChevronLeft className="w-4 h-4 mr-1" /> Previous
+          </Button>
+          {pageItems.map((item, index) => item === 'ellipsis' ? (
+            <span key={`ellipsis-${index}`} className="px-1 text-sm text-muted-foreground">…</span>
+          ) : (
+            <Button
+              key={item}
+              variant={item === safePage ? 'default' : 'outline'}
+              size="sm"
+              className="w-9"
+              aria-current={item === safePage ? 'page' : undefined}
+              onClick={() => setPage(item)}
+            >
+              {item}
+            </Button>
+          ))}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={safePage === totalPages}
+            onClick={() => setPage(Math.min(totalPages, safePage + 1))}
+          >
+            Next <ChevronRight className="w-4 h-4 ml-1" />
+          </Button>
+        </nav>
       )}
 
       <Dialog open={savePresetOpen} onOpenChange={setSavePresetOpen}>
