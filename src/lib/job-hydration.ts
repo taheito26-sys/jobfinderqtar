@@ -9,13 +9,13 @@ export type JobHydrationTarget = {
   has_match?: boolean;
 };
 
-export async function hydrateImportedJob(target: JobHydrationTarget) {
+export async function hydrateImportedJob(target: JobHydrationTarget, userId?: string | null) {
   const url = String(target.apply_url || target.source_url || '').trim();
   if (!target.id || !url) {
     return { ok: false, skipped: true, reason: 'missing_url' as const };
   }
 
-  const data = await scrapeJobUrlWithReaderFallback(url, { jobId: target.id, userId });
+  const data = await scrapeJobUrlWithReaderFallback(url, { jobId: target.id, userId: userId ?? null });
 
   if (!data?.success || data?.error) {
     return { ok: false, error: data?.message || data?.error || 'Could not hydrate job' };

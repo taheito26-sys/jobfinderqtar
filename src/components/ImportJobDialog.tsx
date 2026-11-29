@@ -75,7 +75,7 @@ function normalizeLinkedInJobUrl(url: string): string {
 }
 
 /** Scrape via edge function with manual description support */
-async function scrapeOrParse(url: string, manualDescription?: string): Promise<{
+async function scrapeOrParse(url: string, manualDescription?: string, userId?: string | null): Promise<{
   success: boolean;
   job?: ScrapedJob;
   jobs?: ScrapedJob[];
@@ -91,7 +91,7 @@ async function scrapeOrParse(url: string, manualDescription?: string): Promise<{
     ? await supabase.functions.invoke('scrape-job-url', {
         body: { url, manualDescription },
       })
-    : { data: await scrapeJobUrlWithReaderFallback(url, { userId: user?.id ?? null }), error: null };
+    : { data: await scrapeJobUrlWithReaderFallback(url, { userId: userId ?? null }), error: null };
 
   if (error) {
     return { success: false, error: error.message };
@@ -168,29 +168,38 @@ const ImportJobDialog = ({ open, onOpenChange, onJobAdded }: ImportJobDialogProp
     setTotalOnPage(null);
     setFilters({ search: '', dateRange: 'all', employmentType: 'all', remoteType: 'all', seniority: 'all' });
 
-    const normalizedUrl = normalizeLinkedInJobUrl(url.trim());
-    const result = await scrapeOrParse(normalizedUrl);
+    try {
+      const normalizedUrl = normalizeLinkedInJobUrl(url.trim());
+      const result = await scrapeOrParse(normalizedUrl, undefined, user?.id ?? null);
 
-    if (result.linkedinLoginRequired) {
-      setActiveTab('paste');
-      toast({ title: 'LinkedIn login required', description: 'Paste the job description below instead.', variant: 'destructive' });
-    } else if (result.multiple && result.jobs && result.jobs.length > 0) {
-      // Multi-job result from listing page or LinkedIn search URL
-      setMultiJobs(result.jobs);
-      setMultiSelected(new Set(result.jobs.map((_, i) => i)));
-      setIsListingMode(result.listing || false);
-      setTotalOnPage(result.total_count || null);
-      const failedMsg = result.failed_count ? ` (${result.failed_count} could not be extracted)` : '';
-      const listingMsg = result.listing ? ` from listing page` : '';
-      toast({ title: `Found ${result.jobs.length} jobs${listingMsg}!`, description: `Select which jobs to import${failedMsg}` });
-    } else if (result.success && result.job) {
-      setScraped(result.job);
-      setEditedJob(result.job);
-      toast({ title: 'Job extracted!', description: `Found: ${result.job.title} at ${result.job.company}` });
-    } else {
-      toast({ title: 'Scrape failed', description: result.error || 'Could not extract job data', variant: 'destructive' });
+      if (result.linkedinLoginRequired) {
+        setActiveTab('paste');
+        toast({ title: 'LinkedIn login required', description: 'Paste the job description below instead.', variant: 'destructive' });
+      } else if (result.multiple && result.jobs && result.jobs.length > 0) {
+        // Multi-job result from listing page or LinkedIn search URL
+        setMultiJobs(result.jobs);
+        setMultiSelected(new Set(result.jobs.map((_, i) => i)));
+        setIsListingMode(result.listing || false);
+        setTotalOnPage(result.total_count || null);
+        const failedMsg = result.failed_count ? ` (${result.failed_count} could not be extracted)` : '';
+        const listingMsg = result.listing ? ` from listing page` : '';
+        toast({ title: `Found ${result.jobs.length} jobs${listingMsg}!`, description: `Select which jobs to import${failedMsg}` });
+      } else if (result.success && result.job) {
+        setScraped(result.job);
+        setEditedJob(result.job);
+        toast({ title: 'Job extracted!', description: `Found: ${result.job.title} at ${result.job.company}` });
+      } else {
+        toast({ title: 'Scrape failed', description: result.error || 'Could not extract job data', variant: 'destructive' });
+      }
+    } catch (error) {
+      toast({
+        title: 'Scrape failed',
+        description: error instanceof Error ? error.message : 'Could not extract job data',
+        variant: 'destructive',
+      });
+    } finally {
+      setScraping(false);
     }
-    setScraping(false);
   };
 
   const handlePasteExtract = async () => {
@@ -201,16 +210,25 @@ const ImportJobDialog = ({ open, onOpenChange, onJobAdded }: ImportJobDialogProp
     setScraping(true);
     setScraped(null);
 
-    const result = await scrapeOrParse(url || '', pastedDescription.trim());
+    try {
+      const result = await scrapeOrParse(url || '', pastedDescription.trim(), user?.id ?? null);
 
-    if (result.success && result.job) {
-      setScraped(result.job);
-      setEditedJob(result.job);
-      toast({ title: 'Job extracted!', description: `Found: ${result.job.title} at ${result.job.company}` });
-    } else {
-      toast({ title: 'Extraction failed', description: result.error || 'Could not parse job data', variant: 'destructive' });
+      if (result.success && result.job) {
+        setScraped(result.job);
+        setEditedJob(result.job);
+        toast({ title: 'Job extracted!', description: `Found: ${result.job.title} at ${result.job.company}` });
+      } else {
+        toast({ title: 'Extraction failed', description: result.error || 'Could not parse job data', variant: 'destructive' });
+      }
+    } catch (error) {
+      toast({
+        title: 'Extraction failed',
+        description: error instanceof Error ? error.message : 'Could not parse job data',
+        variant: 'destructive',
+      });
+    } finally {
+      setScraping(false);
     }
-    setScraping(false);
   };
 
   const toggleMultiSelect = (idx: number) => {
