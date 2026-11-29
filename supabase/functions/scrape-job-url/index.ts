@@ -722,11 +722,18 @@ async function persistHydratedJobRow(
   const currentDescription = String(existingJob.description || '').trim();
   const currentPostedAt = String(existingJob.posted_at || '').trim();
   const hydratedDescription = isMeaningfulText(hydratedJob.description) ? String(hydratedJob.description).trim() : '';
-  const hydratedPostedAt = isMeaningfulText(hydratedJob.source_created_at)
+  const hydratedPostedAtRaw = isMeaningfulText(hydratedJob.source_created_at)
     ? String(hydratedJob.source_created_at).trim()
     : isMeaningfulText(hydratedJob.posted_at)
       ? String(hydratedJob.posted_at).trim()
       : '';
+  // posted_at is a timestamptz column; sources like LinkedIn return relative text
+  // ("1 week ago"). Writing that verbatim makes the whole update fail (22007), so
+  // only persist parseable dates and keep the raw text in raw_data for reference.
+  const parsedPostedAt = hydratedPostedAtRaw ? new Date(hydratedPostedAtRaw) : null;
+  const hydratedPostedAt = parsedPostedAt && !Number.isNaN(parsedPostedAt.getTime())
+    ? parsedPostedAt.toISOString()
+    : '';
 
   const mergedHydration = {
     ...(existingRaw.hydration as Record<string, unknown> | undefined),
@@ -735,6 +742,7 @@ async function persistHydratedJobRow(
     source_url: sourceUrl,
     description_hydrated: Boolean(hydratedDescription),
     posted_at_hydrated: Boolean(hydratedPostedAt),
+    posted_at_text: hydratedPostedAtRaw || undefined,
   };
 
   const updates: Record<string, unknown> = {

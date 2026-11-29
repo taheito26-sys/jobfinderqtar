@@ -15,6 +15,7 @@ import { ScrapedJob, scrapeJobUrlWithReaderFallback } from '@/lib/api/firecrawl'
 import { buildHardlineJobInsert } from '@/lib/hardline-import';
 import { hydrateImportedJobs } from '@/lib/job-hydration';
 import { parseJobDate } from '@/lib/job-date';
+import { isDuplicateJob } from '@/lib/job-dedupe';
 import { Loader2, Globe, Check, Linkedin, ClipboardPaste, CheckCircle2, Search, SlidersHorizontal, Calendar } from 'lucide-react';
 
 interface ImportJobDialogProps {
@@ -252,19 +253,13 @@ const ImportJobDialog = ({ open, onOpenChange, onJobsAdded }: ImportJobDialogPro
       // Check for duplicates
       const { data: existingJobs } = await supabase
         .from('jobs')
-        .select('id, title, company, apply_url')
+        .select('id, title, company, location, apply_url')
         .eq('user_id', user.id);
 
-      const existingUrls = new Set((existingJobs || []).map(j => j.apply_url).filter(Boolean));
-      const existingKeys = new Set((existingJobs || []).map(j => `${j.title?.toLowerCase()}|${j.company?.toLowerCase()}`));
-
       const selectedJobs = multiJobs.filter((_, i) => multiSelected.has(i));
-      const deduped = selectedJobs.filter(job => {
-        if (job.apply_url && existingUrls.has(job.apply_url)) return false;
-        const key = `${job.title.toLowerCase()}|${job.company.toLowerCase()}`;
-        if (existingKeys.has(key)) return false;
-        return true;
-      });
+      // Title/company matches only count as duplicates when the locations are
+      // compatible, so the same role at a different venue is still imported.
+      const deduped = selectedJobs.filter(job => !isDuplicateJob(job, existingJobs || []));
 
       const skipped = selectedJobs.length - deduped.length;
 
@@ -299,8 +294,8 @@ const ImportJobDialog = ({ open, onOpenChange, onJobsAdded }: ImportJobDialogPro
         ]);
         onJobsAdded(data);
         const msg = skipped > 0
-          ? `Imported ${data.length} jobs! (${skipped} duplicates skipped)`
-          : `Imported ${data.length} jobs!`;
+          ? `Imported ${data.length} ${data.length === 1 ? 'job' : 'jobs'}! (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)`
+          : `Imported ${data.length} ${data.length === 1 ? 'job' : 'jobs'}!`;
         toast({ title: msg });
         onOpenChange(false);
         resetState();
