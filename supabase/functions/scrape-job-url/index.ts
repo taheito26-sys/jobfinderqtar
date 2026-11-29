@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
 import { getPipelineConfig, runPipelineText } from '../_shared/ai-pipeline.ts';
 import { recordLedgerSync } from '../_shared/hardline-ledger.ts';
+import { computeJobFlags } from '../_shared/job-flags.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -1150,6 +1151,17 @@ async function persistHydratedJobRow(
     updates.normalized = hydratedDescription.length >= 250;
   }
 
+  updates.raw_data = {
+    ...(updates.raw_data as Record<string, unknown>),
+    flags: computeJobFlags({
+      title: (updates.title as string) || String(hydratedJob.title || ''),
+      company: (updates.company as string) || String(hydratedJob.company || ''),
+      description: (updates.description as string) || currentDescription || hydratedDescription,
+      requirements: updates.requirements ?? hydratedJob.requirements,
+      url: (updates.source_url as string) || sourceUrl,
+    }),
+  };
+
   const { error: updateError } = await supabaseClient
     .from('jobs')
     .update(updates)
@@ -1895,6 +1907,16 @@ Deno.serve(async (req) => {
           status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
+    }
+
+    if (job) {
+      job.flags = computeJobFlags({
+        title: job.title,
+        company: job.company,
+        description: job.description,
+        requirements: job.requirements,
+        url: String(job.apply_url || formattedUrl),
+      });
     }
 
     if (hydratedJobId && job) {

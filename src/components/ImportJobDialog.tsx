@@ -13,6 +13,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { ScrapedJob, scrapeJobUrlWithReaderFallback } from '@/lib/api/firecrawl';
 import { buildHardlineJobInsert } from '@/lib/hardline-import';
+import { classifyJobUrl } from '../../supabase/functions/_shared/job-flags';
 import { hydrateImportedJobs } from '@/lib/job-hydration';
 import { parseJobDate } from '@/lib/job-date';
 import { isDuplicateJob } from '@/lib/job-dedupe';
@@ -315,6 +316,15 @@ const ImportJobDialog = ({ open, onOpenChange, onJobsAdded }: ImportJobDialogPro
   const handleSave = async () => {
     if (!user || !editedJob) return;
     const sourceUrl = url.trim();
+    const urlInfo = classifyJobUrl(editedJob.apply_url || sourceUrl);
+    if (urlInfo.isListing) {
+      toast({
+        title: 'That is a listing page, not a single job',
+        description: `This URL looks like a search results page (${urlInfo.reason}). Open an individual job posting and import its URL instead.`,
+        variant: 'destructive',
+      });
+      return;
+    }
     const isLI = isLinkedInUrl(sourceUrl);
     try {
       const { data: existingJobs } = await supabase

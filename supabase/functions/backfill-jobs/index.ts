@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { classifyJobUrl, computeJobFlags } from "../_shared/job-flags.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -9,6 +10,9 @@ type JobRow = {
   id: string;
   user_id: string;
   created_at: string;
+  title?: string | null;
+  company?: string | null;
+  raw_data?: Record<string, unknown> | null;
   apply_url: string | null;
   source_url: string | null;
   description: string | null;
@@ -146,7 +150,7 @@ Deno.serve(async (req) => {
 
     let jobsQuery = admin
       .from("jobs")
-      .select("id, user_id, created_at, apply_url, source_url, description")
+      .select("id, user_id, created_at, title, company, raw_data, apply_url, source_url, description")
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .limit(MAX_JOBS_SCANNED);
@@ -202,6 +206,32 @@ Deno.serve(async (req) => {
     for (const job of batch) {
       const url = String(job.apply_url || job.source_url || "").trim();
       const jobNeedsHydration = needsHydration(job);
+
+      // Refresh signals on every processed row (covers rows imported before
+      // flags existed) and never spend a scrape credit on a search page.
+      try {
+        await admin
+          .from("jobs")
+          .update({
+            raw_data: {
+              ...(job.raw_data ?? {}),
+              flags: computeJobFlags({
+                title: job.title,
+                company: job.company,
+                description: job.description,
+                url,
+              }),
+            },
+          })
+          .eq("id", job.id);
+      } catch (flagError) {
+        console.warn(`[backfill-jobs] flag update failed for ${job.id}:`, flagError);
+      }
+
+      if (classifyJobUrl(url).isListing) {
+        skipped += 1;
+        continue;
+      }
       const needsScore = !matchIds.has(job.id) || jobNeedsHydration;
 
       if (jobNeedsHydration) {

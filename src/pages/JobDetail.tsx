@@ -21,6 +21,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import ATSScoreChecker from '@/components/ATSScoreChecker';
 import QuickApplyButton from '@/components/QuickApplyButton';
 import ListingJobsBrowser from '@/components/ListingJobsBrowser';
+import { JobFlagsPanel } from '@/components/JobFlagsBadges';
 import { formatJobDate, getBestJobDescriptionCandidate } from '@/lib/job-date';
 
 function isLinkedInSource(job: any): boolean {
@@ -517,6 +518,8 @@ const JobDetail = () => {
                   </p>
                 </div>
               )}
+
+              <JobFlagsPanel job={job} />
 
               {(job.apply_url || job.source_url) && (
                 <Button variant="outline" size="sm" className="mt-4" onClick={openApplyUrl}>

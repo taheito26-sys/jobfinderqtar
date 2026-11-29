@@ -14,6 +14,7 @@
  * (is_local=false, country set) rather than dropped — a strong Dubai role stays
  * visible while profile scoring ranks Qatar roles above it.
  */
+import { computeJobFlags } from '../_shared/job-flags.ts';
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import {
@@ -183,6 +184,12 @@ Deno.serve(async (req) => {
             sender: message.from,
             subject: message.subject,
             posted_hint: job.posted_hint,
+            flags: computeJobFlags({
+              title: job.title,
+              company: job.company,
+              description: job.experience ? `Experience: ${job.experience}` : '',
+              url: job.apply_url,
+            }),
           },
         });
 

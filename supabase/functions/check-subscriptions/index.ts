@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
+import { computeJobFlags } from '../_shared/job-flags.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -202,7 +203,16 @@ Deno.serve(async (req) => {
               description: job.description,
               employment_type: 'full-time',
               apply_url: job.apply_url,
-              raw_data: { source: 'subscription', subscription_id: sub.id } as any,
+              raw_data: {
+                source: 'subscription',
+                subscription_id: sub.id,
+                flags: computeJobFlags({
+                  title: job.title,
+                  company: job.company,
+                  description: job.description,
+                  url: job.apply_url,
+                }),
+              } as any,
             }).select('id').single();
 
             if (newJob) {

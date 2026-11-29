@@ -1,4 +1,5 @@
 import type { CandidateProfile, HardlinePolicy, NormalizedJob } from '@/lib/hardline';
+import { computeJobFlags } from '../../supabase/functions/_shared/job-flags';
 import {
   DEFAULT_HARDLINE_POLICY,
   buildDuplicateGroupKey,
@@ -160,6 +161,13 @@ export function buildHardlineJobInsert(
       source_id: options.sourceId ?? null,
       ...options.sourceData,
       job,
+      flags: computeJobFlags({
+        title: job.title,
+        company: job.company,
+        description: job.description,
+        requirements: job.requirements,
+        url: job.apply_url || job.source_url,
+      }),
     } as any,
     normalized: normalizationStatus === 'valid',
     status: 'active',

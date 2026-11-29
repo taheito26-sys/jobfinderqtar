@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
+import { computeJobFlags } from '../_shared/job-flags.ts';
 import { recordLedgerSync } from '../_shared/hardline-ledger.ts';
 
 const corsHeaders = {
@@ -527,7 +528,15 @@ Deno.serve(async (req) => {
                 apply_url: job.apply_url,
                 source_url: job.source_url || job.apply_url,
                 source_created_at: job.source_created_at || null,
-                raw_data: job.raw_data || null,
+                raw_data: {
+                  ...(job.raw_data || {}),
+                  flags: computeJobFlags({
+                    title: job.title,
+                    company: job.company,
+                    description: job.description,
+                    url: job.apply_url || job.source_url,
+                  }),
+                },
               }).select('id').single();
 
               if (insErr) {

@@ -23,11 +23,13 @@ import {
   Filter, X, ChevronDown, Clock, DollarSign, Briefcase, Star, LayoutGrid, List,
   ChevronLeft, ChevronRight,
   ArrowUpDown, BookmarkPlus, Eye, TrendingUp, Calendar, Hash, BarChart3,
-  Archive, RotateCcw, CheckCircle2
+  Archive, RotateCcw, CheckCircle2, ShieldAlert
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import ImportJobDialog from '@/components/ImportJobDialog';
 import BulkSearchDialog from '@/components/BulkSearchDialog';
+import { JobWarningBadge, resolveJobFlags } from '@/components/JobFlagsBadges';
+import { hasScamWarning } from '../../supabase/functions/_shared/job-flags';
 import JobSearchHub from '@/components/JobSearchHub';
 import { formatDistanceToNow } from 'date-fns';
 import QuickApplyButton from '@/components/QuickApplyButton';
@@ -79,6 +81,7 @@ const JobFeed = () => {
   const [subTab, setSubTab] = useState<SubTab>('all');
   const [feedMode, setFeedMode] = useState<FeedMode>('all');
   const [applicationTab, setApplicationTab] = useState<ApplicationTab>('all');
+  const [hideSuspicious, setHideSuspicious] = useState(false);
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
   const [savedPresets, setSavedPresets] = useState<SavedSearchPreset[]>([]);
@@ -170,8 +173,9 @@ const JobFeed = () => {
     if (hasSalary !== 'all') count++;
     if (dateFilter !== 'all') count++;
     if (employmentTypeFilter !== 'all') count++;
+    if (hideSuspicious) count++;
     return count;
-  }, [companyFilter, remoteFilter, locationFilter, scoreRange, recommendationFilter, seniorityFilter, industryFilter, sourceFilter, hasSalary, dateFilter, employmentTypeFilter]);
+  }, [companyFilter, remoteFilter, locationFilter, scoreRange, recommendationFilter, seniorityFilter, industryFilter, sourceFilter, hasSalary, dateFilter, employmentTypeFilter, hideSuspicious]);
 
   const currentSavedSearchFilters = useMemo<SavedSearchFilters>(() => ({
     statusFilter,
@@ -642,20 +646,24 @@ const JobFeed = () => {
 
   // Apply location sub-tab filter on top of the application filter
   const subTabFiltered = useMemo(() => {
-    if (subTab === 'all') return applicationFiltered;
-    if (subTab === 'remote') return applicationFiltered.filter(j => j.remote_type === 'remote');
-    if (subTab === 'onsite') return applicationFiltered.filter(j => j.remote_type === 'onsite' || j.remote_type === 'hybrid');
-    // Country sub-tab
-    return applicationFiltered.filter(j => {
-      const loc = (j.location || '').toLowerCase();
-      const country = subTab.toLowerCase();
-      if (loc.includes(country)) return true;
-      if (subTab === 'UAE' && (loc.includes('dubai') || loc.includes('abu dhabi'))) return true;
-      if (subTab === 'Qatar' && loc.includes('doha')) return true;
-      if (subTab === 'Saudi Arabia' && (loc.includes('riyadh') || loc.includes('jeddah'))) return true;
-      return false;
-    });
-  }, [applicationFiltered, subTab]);
+    let result = applicationFiltered;
+    if (subTab === 'remote') result = result.filter(j => j.remote_type === 'remote');
+    else if (subTab === 'onsite') result = result.filter(j => j.remote_type === 'onsite' || j.remote_type === 'hybrid');
+    else if (subTab !== 'all') {
+      // Country sub-tab
+      result = result.filter(j => {
+        const loc = (j.location || '').toLowerCase();
+        const country = subTab.toLowerCase();
+        if (loc.includes(country)) return true;
+        if (subTab === 'UAE' && (loc.includes('dubai') || loc.includes('abu dhabi'))) return true;
+        if (subTab === 'Qatar' && loc.includes('doha')) return true;
+        if (subTab === 'Saudi Arabia' && (loc.includes('riyadh') || loc.includes('jeddah'))) return true;
+        return false;
+      });
+    }
+    if (hideSuspicious) result = result.filter(j => !hasScamWarning(resolveJobFlags(j)));
+    return result;
+  }, [applicationFiltered, subTab, hideSuspicious]);
 
   // Client-side pagination over the fully filtered list
   const totalPages = Math.max(1, Math.ceil(subTabFiltered.length / JOBS_PER_PAGE));
@@ -1176,8 +1184,18 @@ const JobFeed = () => {
             {subTab !== 'all' && ` • ${subTab === 'remote' ? 'Remote' : subTab === 'onsite' ? 'On-site/Hybrid' : subTab}`}
             {activeFilterCount > 0 && ` • ${activeFilterCount} filter${activeFilterCount > 1 ? 's' : ''} active`}
           </p>
+          <div className="flex items-center gap-2">
+            <Button
+              variant={hideSuspicious ? 'default' : 'outline'}
+              size="sm"
+              className="h-7 text-xs"
+              onClick={() => { setHideSuspicious(v => !v); setPage(1); }}
+              title="Hide jobs with scam or eligibility red flags"
+            >
+              <ShieldAlert className="w-3 h-3 mr-1" />Hide suspicious
+            </Button>
           {selectedJobs.size > 0 && (
-            <div className="flex items-center gap-2">
+            <>
               <span className="text-xs text-muted-foreground">{selectedJobs.size} selected</span>
               <Button variant="destructive" size="sm" className="h-7 text-xs" onClick={bulkDelete}>
                 <Trash2 className="w-3 h-3 mr-1" />Delete Selected
@@ -1185,8 +1203,9 @@ const JobFeed = () => {
               <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setSelectedJobs(new Set())}>
                 Clear
               </Button>
-            </div>
+            </>
           )}
+          </div>
         </div>
       )}
 
@@ -1415,6 +1434,7 @@ const JobCardList = ({ job, match, applicationState, selected, onSelect, onDelet
           <div className="flex-1 min-w-0 basis-0 sm:basis-auto">
             <div className="flex items-center gap-2">
               <h3 className="font-medium text-foreground text-sm leading-snug line-clamp-2 sm:truncate">{job.title}</h3>
+              <JobWarningBadge job={job} />
             </div>
             <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 flex-wrap">
               <span className="font-medium text-foreground/80">{job.company}</span>
@@ -1520,6 +1540,7 @@ const JobCardGrid = ({ job, match, applicationState, selected, onSelect, onDelet
 
           <div className="flex-1">
             <h3 className="font-medium text-foreground text-sm leading-snug line-clamp-2">{job.title}</h3>
+            <div className="mt-1"><JobWarningBadge job={job} /></div>
           </div>
           {applicationState?.status !== 'none' && (
             <Badge
@@ -1564,3 +1585,4 @@ const JobCardGrid = ({ job, match, applicationState, selected, onSelect, onDelet
 };
 
 export default JobFeed;
+    setHideSuspicious(false);
