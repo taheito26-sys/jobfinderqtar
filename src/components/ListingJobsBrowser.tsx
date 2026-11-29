@@ -39,7 +39,7 @@ interface ListingJob {
 }
 
 interface UserProfile {
-  desiredTitle?: string;
+  desiredTitles?: string[];
   desiredSkills?: string[];
   preferredLocation?: string;
 }
@@ -99,15 +99,22 @@ function extractLocationFromTitle(title: string): string | null {
  * Returns 0-100.
  */
 function profileMatchScore(job: ListingJob, profile: UserProfile): number {
-  if (!profile.desiredTitle && !profile.desiredSkills?.length) return 50;
+  if (!profile.desiredTitles?.length && !profile.desiredSkills?.length) return 50;
   let score = 0;
   const jobText = `${job.title} ${job.description ?? ''} ${(job.requirements ?? []).join(' ')}`.toLowerCase();
 
-  if (profile.desiredTitle) {
-    const keywords = profile.desiredTitle.toLowerCase().split(/\s+/).filter(w => w.length >= 2);
+  if (profile.desiredTitles?.length) {
     const titleWords = job.title.toLowerCase().split(/\s+/);
-    const matched = keywords.filter(k => titleWords.some(w => w.includes(k)));
-    score += (matched.length / Math.max(keywords.length, 1)) * 50;
+    // Score against every desired title and keep the best match, so a job
+    // aligned with any of the user's target roles scores fairly.
+    const bestTitleScore = Math.max(
+      ...profile.desiredTitles.map((title) => {
+        const keywords = title.toLowerCase().split(/\s+/).filter(w => w.length >= 2);
+        const matched = keywords.filter(k => titleWords.some(w => w.includes(k)));
+        return (matched.length / Math.max(keywords.length, 1)) * 50;
+      }),
+    );
+    score += bestTitleScore;
   }
 
   if (profile.desiredSkills?.length) {
@@ -165,7 +172,9 @@ const ListingJobsBrowser = ({ keywords, location, totalCount, sourceUrl }: Listi
       const prefs = prefRes.data || [];
       const prefLoc = prefs.find((p: any) => p.key === 'preferred_location')?.value;
       setUserProfile({
-        desiredTitle: ((profile?.desired_titles as string[] | null) ?? [])[0] || '',
+        desiredTitles: ((profile?.desired_titles as string[] | null) ?? []).filter(
+          (title): title is string => Boolean(title?.trim()),
+        ),
         desiredSkills: skills,
         preferredLocation: prefLoc || '',
       });
@@ -573,7 +582,7 @@ const ListingJobsBrowser = ({ keywords, location, totalCount, sourceUrl }: Listi
                   const isImported = importedKeys.has(key);
                   const isImporting = importingKey === key;
                   const dateLabel = formatJobDate(job);
-                  const hasProfile = userProfile.desiredTitle || userProfile.desiredSkills?.length;
+                  const hasProfile = userProfile.desiredTitles?.length || userProfile.desiredSkills?.length;
 
                   const matchColor =
                     matchScore >= 70
