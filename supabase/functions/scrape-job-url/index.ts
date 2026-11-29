@@ -325,7 +325,7 @@ function deriveLinkedInSearchSeed(job: any): { keywords: string; location?: stri
   };
 }
 
-function buildLinkedInSearchVariants(seed: { keywords: string; location?: string }): Array<{ keywords: string; location?: string }> {
+function buildLinkedInCollectionVariants(seed: { keywords: string; location?: string }): Array<{ keywords: string; location?: string }> {
   const variants: Array<{ keywords: string; location?: string }> = [{ keywords: seed.keywords, location: seed.location }];
 
   if (seed.location) {
@@ -347,7 +347,7 @@ async function expandLinkedInCollectionWithSearch(seedJobs: any[], userId: strin
     if (!searchSeed) continue;
 
     try {
-      const variants = buildLinkedInSearchVariants(searchSeed);
+      const variants = buildLinkedInCollectionVariants(searchSeed);
       for (const variant of variants) {
         const snippets = await fetchLinkedInSearch({
           keywords: variant.keywords,
