@@ -159,6 +159,14 @@ const SYNONYMS: SynonymEntry[] = [
   ['خياط', 'tailor'],
   ['محامي', 'lawyer'],
   ['مستشار قانوني', 'legal counsel'],
+  ['مدرب شخصي', 'personal trainer'],
+  ['مدرب لياقه', 'fitness trainer'],
+  ['مدربه', 'trainer'],
+  ['مدرب', 'trainer'],
+  ['لياقه بدنيه', 'fitness'],
+  ['لياقه', 'fitness'],
+  ['جيم', 'gym'],
+  ['نادي رياضي', 'gym'],
 
   // ── Skills / competencies ───────────────────────────────────────────────
   ['التواصل', 'communication'],

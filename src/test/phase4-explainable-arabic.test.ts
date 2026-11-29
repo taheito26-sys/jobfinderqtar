@@ -29,6 +29,7 @@ describe('Phase 4 — Arabic/English job synonyms', () => {
     expect(translateArabicTerms('مهندس مدني')).toBe('civil engineer');
     expect(translateArabicTerms('مندوب مبيعات')).toBe('sales representative');
     expect(translateArabicTerms('أخصائي موارد بشرية')).toBe('hr specialist');
+    expect(translateArabicTerms('مدرب شخصي')).toBe('personal trainer');
   });
 
   it('keeps both English translations and Arabic tokens for matching', () => {
@@ -49,6 +50,7 @@ describe('Phase 4 — Arabic/English job synonyms', () => {
     expect(matchesJobSearch(job, 'محاسب')).toBe(true);
     expect(matchesJobSearch(job, 'محاسب أول')).toBe(true);
     expect(matchesJobSearch(job, 'مهندس مدني')).toBe(false);
+    expect(matchesJobSearch({ title: 'Personal Trainer' }, 'مدرب شخصي')).toBe(true);
   });
 
   it('produces English-first search variants for Arabic queries', () => {
