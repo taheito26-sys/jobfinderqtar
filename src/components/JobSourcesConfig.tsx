@@ -28,8 +28,8 @@ const PRESET_SOURCES = [
   { name: 'GulfTalent', type: 'scraper', url: 'https://www.gulftalent.com/qatar/jobs', icon: '🟠', region: 'Gulf', description: 'Premium Gulf recruitment site — recent Qatar listings' },
   { name: 'Naukrigulf', type: 'scraper', url: 'https://www.naukrigulf.com/search-jobs-in-qatar', icon: '🔴', region: 'Gulf', description: 'Gulf job listings from Naukri — keyword search' },
   { name: 'LinkedIn Jobs', type: 'scraper', url: 'https://www.linkedin.com/jobs/search/', icon: '🔷', region: 'Global', description: 'Professional network job listings' },
-  { name: 'Tanqeeb', type: 'scraper', url: 'https://qatar.tanqeeb.com/en', icon: '🟣', region: 'Gulf', description: 'Gulf job aggregator' },
-  { name: 'Qatar Living Jobs', type: 'scraper', url: 'https://www.qatarliving.com/jobs', icon: '🏠', region: 'Qatar', description: 'Qatar community job board' },
+  { name: 'Tanqeeb', type: 'scraper', url: 'https://www.tanqeeb.com/en/jobs/qatar', icon: '🟣', region: 'Gulf', description: 'MENA aggregator — WAF blocks datacenter IPs, needs a proxy to return results' },
+  { name: 'Qatar Living Jobs', type: 'scraper', url: 'https://www.qatarliving.com/en/jobs', icon: '🏠', region: 'Qatar', description: 'Qatar community job board — server-rendered keyword search' },
   { name: 'Akhtaboot', type: 'scraper', url: 'https://www.akhtaboot.com/en/qatar/jobs', icon: '🐙', region: 'MENA', description: 'MENA recruitment platform' },
   { name: 'Glassdoor', type: 'scraper', url: 'https://www.glassdoor.com/Job/qatar-jobs-SRCH_IL.0,5_IN199.htm', icon: '🚪', region: 'Global', description: 'Reviews + job listings' },
   { name: 'WeWorkRemotely', type: 'rss', url: 'https://weworkremotely.com/remote-jobs.rss', icon: '🌍', region: 'Remote', description: 'Remote-only job board' },
@@ -290,7 +290,7 @@ const JobSourcesConfig = () => {
         });
       };
 
-      const runBoardSearch = async (board: 'linkedin' | 'naukrigulf' | 'gulftalent') => {
+      const runBoardSearch = async (board: 'linkedin' | 'naukrigulf' | 'gulftalent' | 'qatarliving' | 'tanqeeb') => {
         const seeds = profileSeedTitles.length > 0 ? profileSeedTitles : [fallbackSeed || 'Qatar'];
         const allJobs: any[] = [];
         for (const seed of seeds) {
@@ -303,6 +303,8 @@ const JobSourcesConfig = () => {
                 linkedin: board === 'linkedin',
                 naukrigulf: board === 'naukrigulf',
                 gulftalent: board === 'gulftalent',
+                qatarliving: board === 'qatarliving',
+                tanqeeb: board === 'tanqeeb',
               },
             },
           });
@@ -326,6 +328,10 @@ const JobSourcesConfig = () => {
         await runBoardSearch('naukrigulf');
       } else if (/gulftalent/i.test(source.source_name) || /gulftalent/i.test(source.config.base_url || '')) {
         await runBoardSearch('gulftalent');
+      } else if (/qatar.?living/i.test(source.source_name) || /qatarliving/i.test(source.config.base_url || '')) {
+        await runBoardSearch('qatarliving');
+      } else if (/tanqeeb/i.test(source.source_name) || /tanqeeb/i.test(source.config.base_url || '')) {
+        await runBoardSearch('tanqeeb');
       } else {
         const baseUrl = source.config.base_url || source.source_name;
         try {

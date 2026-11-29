@@ -137,6 +137,9 @@ const BulkSearchDialog = ({ open, onOpenChange, onJobsAdded }: BulkSearchDialogP
     linkedin: true,
     naukrigulf: true,
     gulftalent: true,
+    // Local Qatari boards (Tanqeeb fails fast when its WAF blocks datacenter IPs).
+    qatarliving: true,
+    tanqeeb: true,
   };
 
   const handleSearch = async () => {

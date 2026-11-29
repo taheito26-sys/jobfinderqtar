@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
 import { getPipelineConfig, runPipelineText } from '../_shared/ai-pipeline.ts';
 import { recordLedgerSync } from '../_shared/hardline-ledger.ts';
 import { computeJobFlags } from '../_shared/job-flags.ts';
+import { fetchQatarLivingJob, isQatarLivingJobUrl } from '../_shared/qatarliving-search.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -1703,6 +1704,20 @@ Deno.serve(async (req) => {
         } catch (e: unknown) {
           const msg = e instanceof Error ? e.message : String(e);
           console.warn('Naukrigulf rendered extraction failed:', msg);
+        }
+      }
+      // === Qatar Living: server-rendered detail pages expose JobPosting JSON-LD ===
+      if (!extracted && isQatarLivingJobUrl(formattedUrl)) {
+        try {
+          const parsed = await fetchQatarLivingJob(formattedUrl);
+          if (parsed && parsed.title) {
+            job = markNormalizationStatus(parsed, String(parsed.description || '').length);
+            extracted = true;
+            console.log('Qatar Living detail extraction:', job.title);
+          }
+        } catch (e: unknown) {
+          const msg = e instanceof Error ? e.message : String(e);
+          console.warn('Qatar Living detail extraction failed:', msg);
         }
       }
       // === Non-LinkedIn: try Firecrawl first ===

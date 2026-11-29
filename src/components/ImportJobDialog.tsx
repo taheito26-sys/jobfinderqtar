@@ -40,6 +40,7 @@ const QATAR_JOB_BOARDS = [
   { name: 'Naukrigulf', url: 'https://www.naukrigulf.com' },
   { name: 'LinkedIn', url: 'https://www.linkedin.com/jobs' },
   { name: 'Tanqeeb', url: 'https://www.tanqeeb.com' },
+  { name: 'Qatar Living Jobs', url: 'https://www.qatarliving.com/en/jobs' },
 ];
 
 function isLinkedInUrl(url: string): boolean {

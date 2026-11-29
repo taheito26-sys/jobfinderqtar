@@ -28,8 +28,10 @@ import { searchIndeedQatar } from "./indeed-search.ts";
 import { searchBaytQatar } from "./bayt-search.ts";
 import { searchGulfTalent } from "./gulftalent-search.ts";
 import { searchNaukrigulf } from "./naukrigulf-search.ts";
+import { searchQatarLiving } from "./qatarliving-search.ts";
+import { searchTanqeeb } from "./tanqeeb-search.ts";
 
-export type JobSource = "linkedin" | "indeed" | "bayt" | "gulftalent" | "naukrigulf";
+export type JobSource = "linkedin" | "indeed" | "bayt" | "gulftalent" | "naukrigulf" | "qatarliving" | "tanqeeb";
 
 /**
  * Sources that block datacenter traffic outright and therefore return nothing
@@ -209,9 +211,10 @@ async function fetchExternalSource(
   search: (variant: string, perVariant: number) => Promise<ExternalSourceJob[]>,
   keywords: string,
   limit: number,
-  profile?: LinkedInProfileContext | null
+  profile?: LinkedInProfileContext | null,
+  maxVariants = EXTERNAL_VARIANT_LIMIT
 ): Promise<MultiSourceJob[]> {
-  const variants = buildExternalVariants(keywords, profile);
+  const variants = buildExternalVariants(keywords, profile).slice(0, maxVariants);
   const perVariant = Math.max(5, Math.ceil(limit / variants.length));
   const all: MultiSourceJob[] = [];
 
@@ -255,6 +258,8 @@ export interface MultiSourceSearchOptions {
     bayt?: boolean;
     gulftalent?: boolean;
     naukrigulf?: boolean;
+    qatarliving?: boolean;
+    tanqeeb?: boolean;
   };
   profile?: LinkedInProfileContext | null;
 }
@@ -305,13 +310,15 @@ export async function searchAllSources(
 
   const queueExternal = (
     source: JobSource,
-    search: (variant: string, perVariant: number) => Promise<ExternalSourceJob[]>
+    search: (variant: string, perVariant: number) => Promise<ExternalSourceJob[]>,
+    opts: { maxVariants?: number; timeoutMs?: number } = {}
   ) => {
     if (!isEnabled(source)) return;
     fetches.push(
       withTimeout(
-        fetchExternalSource(source, search, keywords, perSourceLimit, profile),
-        source
+        fetchExternalSource(source, search, keywords, perSourceLimit, profile, opts.maxVariants),
+        source,
+        opts.timeoutMs
       ).then((jobs) => ({ source, jobs }))
     );
   };
@@ -327,6 +334,19 @@ export async function searchAllSources(
     searchNaukrigulf(variant, location, perVariant)
   );
   queueExternal("gulftalent", (variant, perVariant) => searchGulfTalent(variant, perVariant));
+  // Local Qatari boards. Qatar Living is server-rendered and reliable; Tanqeeb
+  // fails fast when its WAF blocks datacenter IPs (see tanqeeb-search.ts).
+  // Local boards use the primary keyword only: each Qatar Living fetch may go
+  // through Firecrawl's stealth proxy, so extra variants would multiply cost
+  // and latency without improving a server-side keyword search.
+  queueExternal("qatarliving", (variant, perVariant) => searchQatarLiving(variant, perVariant), {
+    maxVariants: 1,
+    timeoutMs: 20_000,
+  });
+  queueExternal("tanqeeb", (variant, perVariant) => searchTanqeeb(variant, perVariant), {
+    maxVariants: 1,
+    timeoutMs: 15_000,
+  });
   queueExternal("indeed", (variant, perVariant) =>
     searchIndeedQatar(variant, location, perVariant)
   );
