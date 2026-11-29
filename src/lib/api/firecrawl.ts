@@ -1,3 +1,5 @@
+import { supabase } from '@/integrations/supabase/client';
+
 export type ScrapedJob = {
   title: string;
   company: string;
@@ -57,11 +59,29 @@ async function fetchReaderText(url: string): Promise<string | null> {
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
 
+/**
+ * The scrape function requires an authenticated user for LinkedIn search/collection
+ * URLs (it loads the profile to rank cards and records ledger rows). The publishable
+ * key is not a user token, so send the signed-in user's access token when available.
+ * The anon key remains the fallback so public Indeed search URLs keep working.
+ */
+async function getScrapeAuthToken(): Promise<string> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (token) return token;
+  } catch {
+    // fall through to the publishable key
+  }
+  return SUPABASE_ANON_KEY;
+}
+
 async function invokeScrapeJobUrl(body: Record<string, unknown>) {
+  const bearer = await getScrapeAuthToken();
   const response = await fetch(`${SUPABASE_URL}/functions/v1/scrape-job-url`, {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+      'Authorization': `Bearer ${bearer}`,
       'apikey': SUPABASE_ANON_KEY,
       'Content-Type': 'application/json',
     },
