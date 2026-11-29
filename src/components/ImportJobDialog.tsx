@@ -429,24 +429,31 @@ const ImportJobDialog = ({ open, onOpenChange, onJobsAdded }: ImportJobDialogPro
             </TabsList>
 
             <TabsContent value="url" className="space-y-3 mt-3">
-              {isLinkedin && (
-                <div className="flex items-start gap-2 p-3 rounded-lg border border-sky-200 bg-sky-50 dark:border-sky-800 dark:bg-sky-950/30">
-                  <Linkedin className="w-4 h-4 text-[#0A66C2] mt-0.5 flex-shrink-0" />
-                  <p className="text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground">LinkedIn detected.</span> Search pages with multiple jobs will be extracted individually. Single job URLs work too.
-                  </p>
-                </div>
-              )}
               <div className="flex gap-2">
                 <Input
                   placeholder="https://linkedin.com/jobs/view/... or any job URL"
                   value={url} onChange={e => setUrl(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && handleScrape()}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleScrape(); } }}
                   disabled={scraping}
                 />
-                <Button onClick={handleScrape} disabled={scraping || !url.trim()}>
-                  {scraping ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Extract'}
+                <Button type="button" onClick={handleScrape} disabled={scraping || !url.trim()} className="min-w-[124px]">
+                  {scraping ? <><Loader2 className="w-4 h-4 animate-spin mr-2" /> Extracting...</> : 'Extract'}
                 </Button>
+              </div>
+              {/* Fixed-height helper: keeps the button from shifting when the LinkedIn hint appears. */}
+              <div className="min-h-[40px] text-xs text-muted-foreground">
+                {scraping ? (
+                  <p>Extracting jobs from this page — this can take a few seconds.</p>
+                ) : isLinkedin ? (
+                  <p className="flex items-start gap-2">
+                    <Linkedin className="w-4 h-4 text-[#0A66C2] mt-0.5 flex-shrink-0" />
+                    <span>
+                      <span className="font-medium text-foreground">LinkedIn detected.</span> Search pages with multiple jobs will be extracted individually. Single job URLs work too.
+                    </span>
+                  </p>
+                ) : (
+                  <p>Paste a job URL from any job board, or a LinkedIn search page to pick from multiple jobs.</p>
+                )}
               </div>
             </TabsContent>
 
