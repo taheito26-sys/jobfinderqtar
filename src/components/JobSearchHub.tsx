@@ -11,6 +11,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { buildHardlineJobInsert } from '@/lib/hardline-import';
 import { hydrateImportedJobs } from '@/lib/job-hydration';
+import { canonicalJobUrl, jobFingerprintKey } from '../../supabase/functions/_shared/job-fingerprint';
 import { scrapeJobUrlWithReaderFallback } from '@/lib/api/firecrawl';
 import {
   Search, Globe, Linkedin, Loader2, MapPin, Building2,
@@ -206,17 +207,17 @@ const JobSearchHub = ({ onJobsAdded, onOpenBulkSearch, onOpenImport }: JobSearch
     // Dedup against existing jobs
     const { data: existingJobs } = await supabase
       .from('jobs')
-      .select('title, company, apply_url')
+      .select('title, company, apply_url, location')
       .eq('user_id', user.id);
 
-    const existingUrls = new Set((existingJobs || []).map(j => j.apply_url).filter(Boolean));
-    const existingKeys = new Set((existingJobs || []).map(j => `${j.title?.toLowerCase()}|${j.company?.toLowerCase()}`));
+    const existingUrls = new Set((existingJobs || []).map(j => canonicalJobUrl(j.apply_url)).filter(Boolean));
+    const existingKeys = new Set((existingJobs || []).map(j => jobFingerprintKey(j)).filter(Boolean));
 
     const toImport = jobs.filter((_, i) => selectedSet.has(i));
     const deduped = toImport.filter(job => {
-      if (job.apply_url && existingUrls.has(job.apply_url)) return false;
-      const key = `${job.title.toLowerCase()}|${job.company.toLowerCase()}`;
-      if (existingKeys.has(key)) return false;
+      if (job.apply_url && existingUrls.has(canonicalJobUrl(job.apply_url))) return false;
+      const key = jobFingerprintKey(job);
+      if (key && existingKeys.has(key)) return false;
       return true;
     });
 

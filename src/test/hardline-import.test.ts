@@ -67,6 +67,43 @@ describe('hardline import helpers', () => {
     expect(payload.raw_data?.job?.title).toBe('Senior Cloud Architect');
   });
 
+  it('normalizes salary to monthly QAR, dates to ISO and adds a fingerprint', () => {
+    const payload = buildHardlineJobInsert('user-1', {
+      title: 'Accountant',
+      company: 'Acme Trading W.L.L.',
+      location: 'Doha, Qatar',
+      description: 'Salary: QAR 8,000 - 10,000 per month. Visa provided.',
+      apply_url: 'https://jobs.example.com/accountant?utm_source=x',
+      source_created_at: '3 days ago',
+      salary_min: null,
+      salary_max: null,
+      salary_currency: null,
+    }, { sourceLabel: 'search' });
+
+    expect(payload.salary_min).toBe(8000);
+    expect(payload.salary_max).toBe(10000);
+    expect(payload.salary_currency).toBe('QAR');
+    expect(payload.posted_at).toBeTruthy();
+    expect(payload.raw_data?.fingerprint).toBe('accountant|acme|doha');
+    expect(payload.raw_data?.salary?.below_minimum).toBe(false);
+  });
+
+  it('flags pay below the QAR 1,800 minimum wage', () => {
+    const payload = buildHardlineJobInsert('user-1', {
+      title: 'Cleaner',
+      company: 'Acme LLC',
+      location: 'Doha, Qatar',
+      description: 'Monthly salary QAR 1,500 plus accommodation.',
+      apply_url: 'https://jobs.example.com/cleaner',
+    }, { sourceLabel: 'search' });
+
+    expect(payload.salary_min).toBe(1500);
+    expect(payload.raw_data?.salary?.below_minimum).toBe(true);
+    expect(payload.raw_data?.flags?.warnings).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'below_minimum_wage' })]),
+    );
+  });
+
   it('builds a conservative score snapshot', () => {
     const profile = candidateProfileRowToHardlineProfile(candidateProfileRow);
     if (!profile) throw new Error('profile missing');

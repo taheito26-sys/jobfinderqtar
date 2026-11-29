@@ -21,6 +21,7 @@
 
 import { decodeHtmlEntities, stripHtmlTags } from "./rss-parser.ts";
 import { firecrawlHtml, isBotChallenge } from "./firecrawl-scrape.ts";
+import { normalizeSalary } from "./salary-normalizer.ts";
 
 export interface QatarLivingJob {
   title: string;
@@ -308,7 +309,9 @@ function findJobPosting(html: string): any | null {
 /** Parse a Qatar Living job detail page into the job shape used by scrape-job-url. */
 export function parseQatarLivingJobHtml(html: string, pageUrl: string): Record<string, unknown> | null {
   const posting = findJobPosting(html);
-  if (!posting) return null;
+  // Firecrawl's rendered HTML (used when Cloudflare blocks the edge runtime)
+  // drops the JSON-LD script, so fall back to the visible page markup.
+  if (!posting) return parseQatarLivingVisibleJob(html, pageUrl);
 
   const address = posting.jobLocation?.address || posting.jobLocation || {};
   const city = address.addressLocality || "";
@@ -340,6 +343,90 @@ export function parseQatarLivingJobHtml(html: string, pageUrl: string): Record<s
     source_url: pageUrl,
     source_created_at: posting.datePosted ? new Date(posting.datePosted).toISOString() : null,
     external_id: posting.identifier?.value || pageUrl.split("/").pop() || null,
+  };
+}
+
+/** Plain text of a rendered page, with scripts/styles and tags removed. */
+function visiblePageText(html: string): string {
+  const withoutScripts = String(html || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ");
+  const withBreaks = withoutScripts
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|h[1-6]|li|section|article)>/gi, "\n");
+  return decodeHtmlEntities(stripHtmlTags(withBreaks))
+    .replace(/\u00a0/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Parse a Qatar Living detail page from its visible markup (no JSON-LD).
+ * Firecrawl strips script tags from rendered pages, so this is the path the
+ * edge function takes after a Cloudflare challenge.
+ */
+function parseQatarLivingVisibleJob(html: string, pageUrl: string): Record<string, unknown> | null {
+  const title = clean(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || "");
+  if (!title) return null;
+
+  const companyAnchor = html.match(/<a[^>]*\/company\/([^"/]+)"[^>]*>([\s\S]*?)<\/a>/i);
+  let company = clean(companyAnchor?.[2] || "");
+  if (!company && companyAnchor?.[1]) {
+    // Firecrawl's rendered markup often shows only the company logo, so the
+    // anchor text is empty. Derive a readable name from the profile slug.
+    company = companyAnchor[1]
+      .replace(/-com$/i, "")
+      .replace(/[-_]+/g, " ")
+      .replace(/\b\w/g, (letter) => letter.toUpperCase())
+      .replace(/\bQatarliving\b/i, "Qatar Living")
+      .trim();
+  }
+  company = company || "Confidential";
+
+  const text = visiblePageText(html);
+  const locationMatch = text.match(
+    /\b(Doha|Lusail|Al Wakrah|Al Rayyan|Al Khor|Umm Salal|Mesaieed|Ras Laffan)(?:\s*,\s*Qatar)?\b/i,
+  );
+  const location = locationMatch ? `${locationMatch[1]}, Qatar` : "Qatar";
+
+  const jdIndex = text.search(/job description/i);
+  let description = jdIndex === -1 ? text : text.slice(jdIndex + "Job Description".length);
+  const cutIndex = description.search(/similar jobs|apply now|report this job|related articles/i);
+  if (cutIndex !== -1) description = description.slice(0, cutIndex);
+  description = description.trim().slice(0, 8000);
+
+  const salaryWindow = `${title}\n${text.slice(0, Math.max(0, jdIndex === -1 ? 1500 : jdIndex + 700))}\n${description.slice(0, 800)}`;
+  const salary = normalizeSalary({ description: salaryWindow });
+  // The rendered page sometimes only contains the "QAR" label (the amount is
+  // client-rendered). Discard implausible token amounts instead of storing
+  // a bogus salary such as 0 or 20 QAR.
+  const usableSalary = salary && (salary.max ?? salary.min ?? 0) >= 300 ? salary : null;
+
+  const dateText =
+    text.match(
+      /(?:posted|published)[^0-9a-z]{0,20}((?:\d+|an?)\s+(?:minute|hour|day|week|month)s?\s+ago|yesterday|today|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})/i,
+    )?.[1] ||
+    text.match(/((?:\d+|an?)\s+(?:minute|hour|day|week|month)s?\s+ago)/i)?.[1] ||
+    null;
+
+  return {
+    title,
+    company,
+    location,
+    remote_type: parseRemoteType(text.slice(0, 2000)),
+    description,
+    salary_min: usableSalary?.min ?? null,
+    salary_max: usableSalary?.max ?? null,
+    salary_currency: usableSalary?.currency ?? null,
+    employment_type: parseEmploymentType(text),
+    seniority_level: parseSeniority(title),
+    requirements: [],
+    apply_url: pageUrl,
+    source_url: pageUrl,
+    source_created_at: dateText,
+    external_id: pageUrl.split("/").filter(Boolean).pop() || null,
   };
 }
 

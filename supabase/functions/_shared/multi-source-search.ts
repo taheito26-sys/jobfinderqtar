@@ -30,6 +30,9 @@ import { searchGulfTalent } from "./gulftalent-search.ts";
 import { searchNaukrigulf } from "./naukrigulf-search.ts";
 import { searchQatarLiving } from "./qatarliving-search.ts";
 import { searchTanqeeb } from "./tanqeeb-search.ts";
+import { canonicalJobUrl, jobFingerprintKey, normalizeCompanyForFingerprint, normalizeTitleForFingerprint } from "./job-fingerprint.ts";
+import { normalizeSalary } from "./salary-normalizer.ts";
+import { normalizeJobDates } from "./date-normalizer.ts";
 
 export type JobSource = "linkedin" | "indeed" | "bayt" | "gulftalent" | "naukrigulf" | "qatarliving" | "tanqeeb";
 
@@ -59,6 +62,12 @@ export interface MultiSourceJob {
   seniority_level: string;
   normalization_status: "valid" | "incomplete";
   relevance_score?: number;
+  salary_min?: number | null;
+  salary_max?: number | null;
+  salary_currency?: string | null;
+  fingerprint?: string;
+  posted_age_days?: number | null;
+  stale?: boolean;
   raw_data?: any;
 }
 
@@ -80,12 +89,6 @@ function cleanUrl(url: string): string {
   }
 }
 
-function fingerprint(title: string, company: string): string {
-  const normalize = (s: string) =>
-    s.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 60);
-  return `${normalize(title)}|${normalize(company)}`;
-}
-
 function deduplicate(jobs: MultiSourceJob[]): MultiSourceJob[] {
   const seenUrl = new Set<string>();
   const seenFp = new Set<string>();
@@ -97,14 +100,18 @@ function deduplicate(jobs: MultiSourceJob[]): MultiSourceJob[] {
   );
 
   for (const job of sorted) {
-    const url = cleanUrl(job.apply_url || job.source_url || "");
-    const fp = fingerprint(job.title, job.company);
+    const url = canonicalJobUrl(job.apply_url || job.source_url || "") || cleanUrl(job.apply_url || job.source_url || "");
+    // City-aware fingerprint; fall back to title+company when company is
+    // missing so those listings still get some duplicate protection.
+    const fp =
+      jobFingerprintKey(job) ||
+      `${normalizeTitleForFingerprint(job.title)}|${normalizeCompanyForFingerprint(job.company)}`;
 
     if (url && seenUrl.has(url)) continue;
-    if (seenFp.has(fp)) continue;
+    if (fp && seenFp.has(fp)) continue;
 
     if (url) seenUrl.add(url);
-    seenFp.add(fp);
+    if (fp) seenFp.add(fp);
     result.push(job);
   }
 
@@ -178,16 +185,36 @@ async function fetchLinkedIn(
   profile?: LinkedInProfileContext | null
 ): Promise<MultiSourceJob[]> {
   const { jobs } = await fetchProfileAwareLinkedInSearch({ keywords, location, limit, profile });
-  return jobs.map((job) => ({
-    ...(job as any),
-    source_platform: "linkedin" as JobSource,
-    source_created_at: String((job as any).source_created_at || null) || null,
-    remote_type: String((job as any).remote_type || "unknown"),
-    employment_type: String((job as any).employment_type || "full-time"),
-    seniority_level: String((job as any).seniority_level || ""),
-    normalization_status: "incomplete" as const,
-    relevance_score: profile ? scoreLinkedInJobAgainstProfile(job, profile) : undefined,
-  }));
+  return jobs.map((job) => {
+    const dates = normalizeJobDates({
+      source_created_at: (job as any).source_created_at,
+      posted_at: (job as any).posted_at,
+    });
+    const salary = normalizeSalary({
+      salary_min: (job as any).salary_min,
+      salary_max: (job as any).salary_max,
+      salary_currency: (job as any).salary_currency,
+      description: (job as any).description,
+      title: (job as any).title,
+    });
+    const mapped: MultiSourceJob = {
+      ...(job as any),
+      source_platform: "linkedin" as JobSource,
+      source_created_at: dates.posted_at,
+      remote_type: String((job as any).remote_type || "unknown"),
+      employment_type: String((job as any).employment_type || "full-time"),
+      seniority_level: String((job as any).seniority_level || ""),
+      normalization_status: "incomplete" as const,
+      relevance_score: profile ? scoreLinkedInJobAgainstProfile(job, profile) : undefined,
+      salary_min: salary?.min ?? null,
+      salary_max: salary?.max ?? null,
+      salary_currency: salary?.currency ?? null,
+      fingerprint: jobFingerprintKey(job),
+      posted_age_days: dates.age_days,
+      stale: dates.stale,
+    };
+    return mapped;
+  });
 }
 
 /** The shape every external (non-LinkedIn) source returns. */
@@ -222,13 +249,21 @@ async function fetchExternalSource(
     try {
       const jobs = await search(variant, perVariant);
       for (const j of jobs) {
+        const dates = normalizeJobDates({ source_created_at: j.source_created_at });
+        const salary = normalizeSalary({ description: j.description, title: j.title });
+        const fingerprint = jobFingerprintKey({
+          title: j.title,
+          company: j.company,
+          location: j.location,
+          apply_url: j.apply_url,
+        });
         all.push({
           title: j.title,
           company: j.company,
           location: j.location,
           apply_url: j.apply_url,
           description: j.description,
-          source_created_at: j.source_created_at,
+          source_created_at: dates.posted_at,
           source_platform: source,
           linkedin_job_id: null,
           external_id: j.external_id,
@@ -236,6 +271,12 @@ async function fetchExternalSource(
           employment_type: "full-time",
           seniority_level: "",
           normalization_status: "incomplete" as const,
+          salary_min: salary?.min ?? null,
+          salary_max: salary?.max ?? null,
+          salary_currency: salary?.currency ?? null,
+          fingerprint,
+          posted_age_days: dates.age_days,
+          stale: dates.stale,
           raw_data: { source, search_variant: variant },
         });
       }

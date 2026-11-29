@@ -12,6 +12,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { buildHardlineJobInsert } from '@/lib/hardline-import';
 import { hydrateImportedJobs } from '@/lib/job-hydration';
+import { canonicalJobUrl, dedupeByFingerprint, jobFingerprintKey } from '../../supabase/functions/_shared/job-fingerprint';
 import { Loader2, Search, MapPin, Building2, Plus, CheckCircle2, User, Briefcase, Sparkles } from 'lucide-react';
 
 interface SearchResult {
@@ -216,14 +217,8 @@ const BulkSearchDialog = ({ open, onOpenChange, onJobsAdded }: BulkSearchDialogP
       } catch { /* skip */ }
     }
 
-    // Dedupe by apply_url
-    const seen = new Set<string>();
-    const deduped = allJobs.filter(j => {
-      const key = j.apply_url || `${j.title}|${j.company}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    // Dedupe across sources by canonical URL + cross-source fingerprint.
+    const deduped = dedupeByFingerprint(allJobs);
 
     if (deduped.length > 0) {
       setResults(deduped);
@@ -255,17 +250,17 @@ const BulkSearchDialog = ({ open, onOpenChange, onJobsAdded }: BulkSearchDialogP
 
     const { data: existingJobs } = await supabase
       .from('jobs')
-      .select('title, company, apply_url')
+      .select('title, company, apply_url, location')
       .eq('user_id', user.id);
 
-    const existingUrls = new Set((existingJobs || []).map(j => j.apply_url).filter(Boolean));
-    const existingKeys = new Set((existingJobs || []).map(j => `${j.title?.toLowerCase()}|${j.company?.toLowerCase()}`));
+    const existingUrls = new Set((existingJobs || []).map(j => canonicalJobUrl(j.apply_url)).filter(Boolean));
+    const existingKeys = new Set((existingJobs || []).map(j => jobFingerprintKey(j)).filter(Boolean));
 
     const toImport = results.filter((_, i) => selected.has(i) && !imported.has(i));
     const deduped = toImport.filter(job => {
-      if (job.apply_url && existingUrls.has(job.apply_url)) return false;
-      const key = `${job.title.toLowerCase()}|${job.company.toLowerCase()}`;
-      if (existingKeys.has(key)) return false;
+      if (job.apply_url && existingUrls.has(canonicalJobUrl(job.apply_url))) return false;
+      const key = jobFingerprintKey(job);
+      if (key && existingKeys.has(key)) return false;
       return true;
     });
 

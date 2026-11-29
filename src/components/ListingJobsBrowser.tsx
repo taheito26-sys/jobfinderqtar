@@ -6,6 +6,7 @@ import { buildHardlineJobInsert } from '@/lib/hardline-import';
 import { hydrateImportedJobs } from '@/lib/job-hydration';
 import { formatJobDate, parseJobDate } from '@/lib/job-date';
 import { scrapeJobUrlWithReaderFallback } from '@/lib/api/firecrawl';
+import { dedupeByFingerprint } from '../../supabase/functions/_shared/job-fingerprint';
 
 type JobInsert = Database['public']['Tables']['jobs']['Insert'];
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -187,17 +188,7 @@ const ListingJobsBrowser = ({ keywords, location, totalCount, sourceUrl }: Listi
    * as it may carry richer metadata like description).
    */
   function deduplicateJobs(allJobs: ListingJob[]): ListingJob[] {
-    const seenUrls = new Set<string>();
-    const seenTitleCompany = new Set<string>();
-    return allJobs.filter(job => {
-      const urlKey = job.apply_url ? job.apply_url.split('?')[0].toLowerCase() : null;
-      const tcKey = `${job.title.trim().toLowerCase()}|${job.company.trim().toLowerCase()}`;
-      if (urlKey && seenUrls.has(urlKey)) return false;
-      if (seenTitleCompany.has(tcKey)) return false;
-      if (urlKey) seenUrls.add(urlKey);
-      seenTitleCompany.add(tcKey);
-      return true;
-    });
+    return dedupeByFingerprint(allJobs);
   }
 
   /**

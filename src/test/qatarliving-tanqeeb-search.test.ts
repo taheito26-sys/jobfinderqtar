@@ -134,6 +134,37 @@ describe('parseQatarLivingJobHtml', () => {
   it('returns null when no JobPosting block exists', () => {
     expect(parseQatarLivingJobHtml('<html></html>', 'https://x')).toBeNull();
   });
+
+  it('falls back to visible markup when Firecrawl strips the JSON-LD', () => {
+    const html = `
+      <html><body>
+        <nav>Jobs / Finance</nav>
+        <h1>Accountant</h1>
+        <a href="https://www.qatarliving.com/company/qatarliving-com">Qatar Living</a>
+        <div>Doha, Qatar</div>
+        <p>QAR 3,500 - 5,000 per month</p>
+        <span>Posted 3 days ago</span>
+        <h2>Job Description</h2>
+        <p>We are looking for an experienced Accountant with construction industry experience and a valid driving licence.</p>
+        <h2>Similar Jobs</h2>
+        <div>Other Accountant at Another Company</div>
+      </body></html>`;
+    const job = parseQatarLivingJobHtml(
+      html,
+      'https://www.qatarliving.com/en/jobs/jobs/profile/accountant-107',
+    );
+    expect(job).toMatchObject({
+      title: 'Accountant',
+      company: 'Qatar Living',
+      location: 'Doha, Qatar',
+      salary_min: 3500,
+      salary_max: 5000,
+      salary_currency: 'QAR',
+      source_created_at: '3 days ago',
+    });
+    expect(String(job?.description)).toContain('construction industry');
+    expect(String(job?.description)).not.toContain('Similar Jobs');
+  });
 });
 
 describe('parseTanqeebHtml', () => {

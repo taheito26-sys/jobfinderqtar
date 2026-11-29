@@ -499,6 +499,7 @@ const JobDetail = () => {
                   {(job.salary_min || job.salary_max) && (
                     <p className="text-sm text-muted-foreground mt-2">
                       {job.salary_currency} {job.salary_min?.toLocaleString()}{job.salary_max ? ` – ${job.salary_max.toLocaleString()}` : ''}
+                      {job.salary_currency === 'QAR' ? ' / month' : ''}
                     </p>
                   )}
                   <p className="flex items-center gap-1.5 text-sm text-muted-foreground mt-1">

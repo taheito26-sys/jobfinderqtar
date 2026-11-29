@@ -1,5 +1,8 @@
 import type { CandidateProfile, HardlinePolicy, NormalizedJob } from '@/lib/hardline';
 import { computeJobFlags } from '../../supabase/functions/_shared/job-flags';
+import { jobFingerprint } from '../../supabase/functions/_shared/job-fingerprint';
+import { normalizeSalary } from '../../supabase/functions/_shared/salary-normalizer';
+import { normalizeJobDates } from '../../supabase/functions/_shared/date-normalizer';
 import {
   DEFAULT_HARDLINE_POLICY,
   buildDuplicateGroupKey,
@@ -139,6 +142,45 @@ export function buildHardlineJobInsert(
   options: JobInsertOptions,
 ) {
   const normalizationStatus = options.normalizationStatus || inferNormalizationStatus(job);
+  // Normalize once: monthly QAR salary (with the original kept in raw_data),
+  // UTC posted date, and a cross-source duplicate fingerprint.
+  const salary = normalizeSalary({
+    salary_min: job.salary_min,
+    salary_max: job.salary_max,
+    salary_currency: job.salary_currency,
+    description: job.description,
+    title: job.title,
+  });
+  const dates = normalizeJobDates({
+    source_created_at: job.source_created_at,
+    posted_at: (job as ImportedJobLike & { posted_at?: string | null }).posted_at,
+  });
+  const fingerprint = jobFingerprint({
+    title: job.title,
+    company: job.company,
+    location: job.location,
+    apply_url: job.apply_url,
+    source_url: job.source_url,
+  });
+  const flags = computeJobFlags({
+    title: job.title,
+    company: job.company,
+    description: job.description,
+    requirements: job.requirements,
+    url: job.apply_url || job.source_url,
+  });
+  if (salary?.below_minimum) {
+    flags.warnings.push({
+      code: 'below_minimum_wage',
+      label: 'Pay is below Qatar’s QAR 1,800/month minimum wage',
+      severity: 'warning',
+    });
+  }
+  const numericOrNull = (value: number | string | null | undefined) => {
+    if (value === '' || value === null || value === undefined) return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
 
   return {
     user_id: userId,
@@ -148,26 +190,42 @@ export function buildHardlineJobInsert(
     location: normalizeText(job.location),
     remote_type: normalizeText(job.remote_type) || 'unknown',
     description: normalizeText(job.description),
-    salary_min: job.salary_min === '' || job.salary_min === null || job.salary_min === undefined ? null : Number(job.salary_min),
-    salary_max: job.salary_max === '' || job.salary_max === null || job.salary_max === undefined ? null : Number(job.salary_max),
-    salary_currency: normalizeText(job.salary_currency) || null,
+    salary_min: salary?.min ?? numericOrNull(job.salary_min),
+    salary_max: salary?.max ?? numericOrNull(job.salary_max),
+    salary_currency: salary?.currency ?? (normalizeText(job.salary_currency) || null),
     employment_type: normalizeText(job.employment_type) || 'full-time',
     seniority_level: normalizeText(job.seniority_level) || '',
     requirements: (job.requirements ?? []) as any,
     apply_url: normalizeText(job.apply_url) || null,
     source_url: normalizeText(job.source_url) || normalizeText(job.apply_url) || null,
+    posted_at: dates.posted_at,
+    source_created_at: dates.posted_at,
     raw_data: {
       source: options.sourceLabel,
       source_id: options.sourceId ?? null,
       ...options.sourceData,
       job,
-      flags: computeJobFlags({
-        title: job.title,
-        company: job.company,
-        description: job.description,
-        requirements: job.requirements,
-        url: job.apply_url || job.source_url,
-      }),
+      fingerprint: fingerprint.key,
+      fingerprint_hash: fingerprint.hash,
+      salary: salary
+        ? {
+            min: salary.min,
+            max: salary.max,
+            currency: salary.currency,
+            period: salary.period,
+            package_type: salary.package_type,
+            below_minimum: salary.below_minimum,
+            straddles_minimum: salary.straddles_minimum,
+            original: salary.original,
+          }
+        : null,
+      dates: {
+        posted_at: dates.posted_at,
+        age_days: dates.age_days,
+        stale: dates.stale,
+        parsed_from: dates.parsed_from,
+      },
+      flags,
     } as any,
     normalized: normalizationStatus === 'valid',
     status: 'active',

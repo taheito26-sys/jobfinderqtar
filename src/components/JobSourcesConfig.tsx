@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Progress } from '@/components/ui/progress';
 import { useToast } from '@/hooks/use-toast';
 import { scrapeJobUrlWithReaderFallback } from '@/lib/api/firecrawl';
+import { canonicalJobUrl, jobFingerprintKey } from '../../supabase/functions/_shared/job-fingerprint';
 import {
   Plus, Trash2, Plug, Database, Pencil, Search, Globe, Rss, Bot, RefreshCw,
   ChevronDown, ChevronRight, CheckCircle2, XCircle, Clock, Loader2, Zap,
@@ -281,11 +282,15 @@ const JobSourcesConfig = () => {
       let error: any;
 
       const dedupeJobs = (jobs: any[]) => {
-        const seen = new Set<string>();
+        const seenUrls = new Set<string>();
+        const seenKeys = new Set<string>();
         return jobs.filter((job) => {
-          const key = `${String(job.apply_url || '').toLowerCase()}|${String(job.title || '').toLowerCase()}|${String(job.company || '').toLowerCase()}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
+          const url = canonicalJobUrl(job.apply_url || job.source_url);
+          const key = jobFingerprintKey(job);
+          if (url && seenUrls.has(url)) return false;
+          if (key && seenKeys.has(key)) return false;
+          if (url) seenUrls.add(url);
+          if (key) seenKeys.add(key);
           return true;
         });
       };

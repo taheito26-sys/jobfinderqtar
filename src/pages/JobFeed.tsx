@@ -698,9 +698,11 @@ const JobFeed = () => {
   const formatSalary = (min?: number, max?: number, currency?: string) => {
     const fmt = (n: number) => n >= 1000 ? `${Math.round(n / 1000)}K` : n.toString();
     const curr = currency || '';
-    if (min && max) return `${curr}${fmt(min)}–${fmt(max)}`;
-    if (min) return `${curr}${fmt(min)}+`;
-    if (max) return `up to ${curr}${fmt(max)}`;
+    // QAR figures are normalized to monthly packages by the import pipeline.
+    const per = currency === 'QAR' ? '/mo' : '';
+    if (min && max) return `${curr}${fmt(min)}–${fmt(max)}${per}`;
+    if (min) return `${curr}${fmt(min)}+${per}`;
+    if (max) return `up to ${curr}${fmt(max)}${per}`;
     return null;
   };
 

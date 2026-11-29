@@ -1,6 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
 import { computeJobFlags } from '../_shared/job-flags.ts';
 import { recordLedgerSync } from '../_shared/hardline-ledger.ts';
+import { canonicalJobUrl, jobFingerprintKey } from '../_shared/job-fingerprint.ts';
+import { normalizeJobDates } from '../_shared/date-normalizer.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -322,14 +324,17 @@ Deno.serve(async (req) => {
 
           const { data: existingJobs } = await supabaseAdmin
             .from('jobs')
-            .select('id, title, company, apply_url, source_url')
-            .eq('user_id', userId)
-            .eq('source_id', source.id);
+            .select('id, title, company, location, apply_url, source_url')
+            .eq('user_id', userId);
 
-          const existingKeys = new Set(
-            (existingJobs || []).map((j: any) =>
-              `${(j.apply_url || j.source_url || '').toLowerCase()}|${(j.title || '').toLowerCase()}|${(j.company || '').toLowerCase()}`
-            )
+          // Cross-source dedupe: same vacancy may already exist from another
+          // board, so compare canonical URLs and fingerprints, not just the
+          // source-local URL/title/company string.
+          const existingUrls = new Set(
+            (existingJobs || []).map((j: any) => canonicalJobUrl(j.apply_url || j.source_url)).filter(Boolean)
+          );
+          const existingFingerprints = new Set(
+            (existingJobs || []).map((j: any) => jobFingerprintKey(j)).filter(Boolean)
           );
 
           let inserted = 0;
@@ -345,8 +350,16 @@ Deno.serve(async (req) => {
           });
           for (const job of normalizedJobs) {
             const applyUrl = job.apply_url || baseUrl;
-            const key = `${String(applyUrl).toLowerCase()}|${String(job.title || '').toLowerCase()}|${String(job.company || '').toLowerCase()}`;
-            if (existingKeys.has(key)) continue;
+            const url = canonicalJobUrl(applyUrl);
+            const fingerprint = jobFingerprintKey({
+              title: job.title,
+              company: job.company,
+              location: job.location,
+              apply_url: applyUrl,
+            });
+            if (url && existingUrls.has(url)) continue;
+            if (fingerprint && existingFingerprints.has(fingerprint)) continue;
+            const dates = normalizeJobDates({ source_created_at: job.source_created_at });
 
             const { error: insErr } = await supabaseAdmin.from('jobs').insert({
               user_id: userId,
@@ -362,10 +375,10 @@ Deno.serve(async (req) => {
               description: job.description || null,
               apply_url: applyUrl,
               source_url: baseUrl,
-              posted_at: job.source_created_at || null,
-              source_created_at: job.source_created_at || null,
+              posted_at: dates.posted_at,
+              source_created_at: dates.posted_at,
               normalized: false,
-              raw_data: job,
+              raw_data: { ...job, fingerprint },
             });
 
             if (insErr) {
@@ -373,6 +386,8 @@ Deno.serve(async (req) => {
               continue;
             }
 
+            if (url) existingUrls.add(url);
+            if (fingerprint) existingFingerprints.add(fingerprint);
             inserted++;
             totalInsertedJobs++;
           }
@@ -484,8 +499,26 @@ Deno.serve(async (req) => {
             console.warn(`[auto-search] Ledger sync failed for "${title}":`, e);
           }
 
+          // Load the user's existing jobs once so cross-source duplicates can
+          // be recognised by fingerprint without a query per result.
+          const { data: existingUserJobs } = await supabaseAdmin
+            .from('jobs')
+            .select('title, company, location, apply_url, source_url')
+            .eq('user_id', profile.user_id);
+          const existingUrls = new Set(
+            (existingUserJobs || []).map((j: any) => canonicalJobUrl(j.apply_url || j.source_url)).filter(Boolean)
+          );
+          const existingFingerprints = new Set(
+            (existingUserJobs || []).map((j: any) => jobFingerprintKey(j)).filter(Boolean)
+          );
+
           for (const job of searchResult.jobs) {
             try {
+              const jobUrl = canonicalJobUrl(job.apply_url || job.source_url);
+              const jobFingerprint = jobFingerprintKey(job);
+              if (jobUrl && existingUrls.has(jobUrl)) continue;
+              if (jobFingerprint && existingFingerprints.has(jobFingerprint)) continue;
+
               // Dedup check: for LinkedIn jobs check linkedin_job_id;
               // for others, check apply_url or external_id
               let existing: any = null;
@@ -527,9 +560,14 @@ Deno.serve(async (req) => {
                 description: job.description || null,
                 apply_url: job.apply_url,
                 source_url: job.source_url || job.apply_url,
+                salary_min: job.salary_min ?? null,
+                salary_max: job.salary_max ?? null,
+                salary_currency: job.salary_currency ?? null,
+                posted_at: job.source_created_at || null,
                 source_created_at: job.source_created_at || null,
                 raw_data: {
                   ...(job.raw_data || {}),
+                  fingerprint: jobFingerprint,
                   flags: computeJobFlags({
                     title: job.title,
                     company: job.company,
@@ -543,6 +581,9 @@ Deno.serve(async (req) => {
                 console.error(`[auto-search] Insert failed for "${job.title}":`, insErr.message);
                 continue;
               }
+
+              if (jobUrl) existingUrls.add(jobUrl);
+              if (jobFingerprint) existingFingerprints.add(jobFingerprint);
 
               // Create notification
               if (userPrefs.auto_notify_new !== 'false') {

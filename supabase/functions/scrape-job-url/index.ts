@@ -3,6 +3,9 @@ import { getPipelineConfig, runPipelineText } from '../_shared/ai-pipeline.ts';
 import { recordLedgerSync } from '../_shared/hardline-ledger.ts';
 import { computeJobFlags } from '../_shared/job-flags.ts';
 import { fetchQatarLivingJob, isQatarLivingJobUrl } from '../_shared/qatarliving-search.ts';
+import { jobFingerprint } from '../_shared/job-fingerprint.ts';
+import { normalizeSalary } from '../_shared/salary-normalizer.ts';
+import { normalizeJobDates } from '../_shared/date-normalizer.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -68,7 +71,38 @@ function isIndeedSearchUrl(url: string): boolean {
 function markNormalizationStatus(job: any, evidenceLength: number) {
   const description = String(job?.description || '').trim();
   const valid = evidenceLength >= 200 && description.length >= 250;
-  return { ...job, normalization_status: valid ? 'valid' : 'incomplete' };
+  // Normalize pay (monthly QAR), dates (UTC ISO) and the cross-source
+  // fingerprint here so every consumer — the UI preview and the persisted
+  // row — receives the same cleaned values.
+  const salary = normalizeSalary({
+    salary_min: job?.salary_min,
+    salary_max: job?.salary_max,
+    salary_currency: job?.salary_currency,
+    description,
+    title: job?.title,
+  });
+  const dates = normalizeJobDates({
+    source_created_at: job?.source_created_at,
+    posted_at: job?.posted_at,
+  });
+  const fingerprint = jobFingerprint({
+    title: job?.title,
+    company: job?.company,
+    location: job?.location,
+    apply_url: job?.apply_url || job?.source_url,
+  });
+  return {
+    ...job,
+    salary_min: salary?.min ?? job?.salary_min ?? null,
+    salary_max: salary?.max ?? job?.salary_max ?? null,
+    salary_currency: salary?.currency ?? job?.salary_currency ?? null,
+    source_created_at: dates.posted_at ?? job?.source_created_at ?? null,
+    posted_at: dates.posted_at ?? job?.posted_at ?? null,
+    fingerprint: fingerprint.key,
+    salary_details: salary,
+    date_details: dates,
+    normalization_status: valid ? 'valid' : 'incomplete',
+  };
 }
 
 function dedupeLinkedInJobs(jobs: any[]): any[] {
