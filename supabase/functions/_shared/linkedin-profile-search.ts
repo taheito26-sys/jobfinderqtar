@@ -118,7 +118,7 @@ function buildTitleVariants(title: string): string[] {
     }
   }
 
-  if (normalized.includes('cto')) {
+  if (tokens.includes('cto') || normalized === 'chief technology officer') {
     variants.add('cto');
     variants.add('chief technology officer');
   }
