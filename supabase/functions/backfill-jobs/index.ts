@@ -20,7 +20,7 @@ type MatchRow = {
 
 type JobError = {
   job_id: string;
-  stage: "hydrate" | "score";
+  stage: "hydrate" | "hydrate_fallback" | "score";
   status?: number;
   message: string;
 };
@@ -192,7 +192,7 @@ Deno.serve(async (req) => {
     let hydrateFailed = 0;
     let scoreFailed = 0;
 
-    const recordError = (jobId: string, stage: "hydrate" | "score", message: unknown, status?: number) => {
+    const recordError = (jobId: string, stage: "hydrate" | "hydrate_fallback" | "score", message: unknown, status?: number) => {
       failedJobs.add(jobId);
       if (errors.length < MAX_ERRORS_RETURNED) {
         errors.push({ job_id: jobId, stage, status, message: clip(message) });
@@ -213,7 +213,15 @@ Deno.serve(async (req) => {
           });
 
           if (hydrateResult.ok && !hydrateResult.data?.error) hydrated += 1;
-          else if (hydrateResult.data?.fallback) skipped += 1;
+          else if (hydrateResult.data?.fallback) {
+            skipped += 1;
+            recordError(
+              job.id,
+              "hydrate_fallback",
+              hydrateResult.data?.message || hydrateResult.data?.error || "scraper returned fallback",
+              hydrateResult.status
+            );
+          }
           else {
             hydrateFailed += 1;
             recordError(

@@ -574,8 +574,110 @@ async function searchIndeedFromUrl(
 
 
 /** Fetch raw HTML from a URL and extract text */
+/**
+ * Naukrigulf sits behind Akamai: plain fetches have their HTTP/2 streams reset
+ * ("stream error received: unexpected internal error") and r.jina.ai's direct
+ * engine only returns a JS-only shell. Rendering the page through the reader's
+ * browser engine returns the full job description, which we parse
+ * deterministically so hydration does not depend on the user's AI key.
+ */
+function isNaukrigulfJobUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return /(^|\.)naukrigulf\.com$/i.test(parsed.hostname) && /-jid-\d+/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function cleanNaukrigulfTitle(raw: string): string {
+  return raw
+    .replace(/^(full[- ]time|part[- ]time|contract|internship|temporary)\s+(on[- ]site|remote|hybrid)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseNaukrigulfRenderedJob(markdown: string, url: string): Record<string, unknown> | null {
+  if (!markdown || markdown.length < 300) return null;
+  const lines = markdown.split('\n').map((line) => line.trimEnd());
+  const titleLine = lines.find((line) => /^Title:\s*.+Naukrigulf\s*$/i.test(line)) || '';
+  let title = '';
+  let company = '';
+  let location = '';
+  const titleMatch = titleLine.match(/^Title:\s*(.*?)\s+jobs in\s+(.*?)\s+in\s+(.+?)\s+-\s+Naukrigulf\s*$/i);
+  if (titleMatch) {
+    title = cleanNaukrigulfTitle(titleMatch[1]);
+    company = titleMatch[2].replace(/\s+/g, ' ').trim();
+    location = titleMatch[3].replace(/\s+/g, ' ').trim();
+  }
+  const descriptionIndex = lines.findIndex((line) => /^Job Description\s*$/i.test(line.trim()));
+  if (descriptionIndex < 0) return null;
+  const metaLabels = ['Experience', 'Education', 'Nationality', 'Vacancy'];
+  const meta: string[] = [];
+  for (let i = 0; i < descriptionIndex; i += 1) {
+    const label = lines[i].replace(/[:：]\s*$/, '').trim();
+    if (!metaLabels.includes(label)) continue;
+    let valueIndex = i + 1;
+    while (valueIndex < descriptionIndex && !lines[valueIndex].trim()) valueIndex += 1;
+    const value = (lines[valueIndex] || '').trim();
+    if (value && !/^Job Description$/i.test(value)) {
+      meta.push(`${label}: ${value}`);
+    }
+  }
+  const stopPattern = /^(Company Industry|Department \/ Functional Area|Keywords|Disclaimer:|Similar Jobs|Report this Job|View All)\b/i;
+  let descriptionEnd = lines.length;
+  for (let i = descriptionIndex + 1; i < lines.length; i += 1) {
+    if (stopPattern.test(lines[i].trim())) {
+      descriptionEnd = i;
+      break;
+    }
+  }
+  const body = lines.slice(descriptionIndex + 1, descriptionEnd).join('\n').trim();
+  const description = [meta.join('\n'), body].filter(Boolean).join('\n\n').trim();
+  if (description.length < 200) return null;
+  if (!title) {
+    const slug = new URL(url).pathname.split('/').filter(Boolean)[0] || '';
+    const slugTitle = slug.split('-jobs-in-')[0].replace(/-/g, ' ').trim();
+    title = slugTitle ? slugTitle.replace(/\b\w/g, (c) => c.toUpperCase()) : 'Untitled Job';
+  }
+  const fullText = `${titleLine}\n${description}`;
+  return {
+    title: title || 'Untitled Job',
+    company: company || 'Unknown Company',
+    location,
+    remote_type: /remote/i.test(fullText) ? 'remote' : /hybrid/i.test(fullText) ? 'hybrid' : 'onsite',
+    description,
+    employment_type: /part[- ]time/i.test(fullText) ? 'part-time' : /\bcontract(or|ing)?\b/i.test(fullText) ? 'contract' : /\bintern(ship)?\b/i.test(fullText) ? 'internship' : 'full-time',
+    requirements: [],
+    apply_url: url,
+    source_created_at: null,
+  };
+}
+
+async function fetchNaukrigulfRenderedJob(url: string): Promise<Record<string, unknown> | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90000);
+  try {
+    const res = await fetch(`https://r.jina.ai/${url}`, {
+      headers: {
+        'Accept': 'text/plain, text/markdown, */*',
+        'X-Engine': 'browser',
+        'X-Timeout': '60',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      console.warn(`Naukrigulf rendered fetch failed with ${res.status}`);
+      return null;
+    }
+    return parseNaukrigulfRenderedJob(await res.text(), url);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchPageText(url: string): Promise<string> {
-  const readerUrl = `https://r.jina.ai/http://${url}`;
+  const readerUrl = /^https?:\/\//i.test(url) ? `https://r.jina.ai/${url}` : `https://r.jina.ai/http://${url}`;
   const hostname = (() => {
     try {
       return new URL(url).hostname.toLowerCase();
@@ -630,6 +732,9 @@ async function fetchPageText(url: string): Promise<string> {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Accept': 'text/plain, text/markdown, text/html, */*',
         'Accept-Language': 'en-US,en;q=0.9',
+        // Bot-protected sites (naukrigulf, bayt, indeed, glassdoor...) only render
+        // their job details for a real browser; the direct engine returns a shell.
+        ...(preferReaderFirst ? { 'X-Engine': 'browser', 'X-Timeout': '60' } : {}),
       },
     });
     if (!readerRes.ok) {
@@ -754,8 +859,17 @@ async function persistHydratedJobRow(
     updated_at: new Date().toISOString(),
   };
 
-  if (!currentDescription && hydratedDescription) {
+  // Import snippets (e.g. naukrigulf "Experience: 2-7 years · Keywords: ...") are only
+  // 50-150 chars; replace them once a substantially richer description is available.
+  const shouldReplaceDescription = Boolean(hydratedDescription) && (
+    !currentDescription
+    || (hydratedDescription.length >= 250 && hydratedDescription.length > currentDescription.length + 100)
+  );
+  if (shouldReplaceDescription) {
     updates.description = hydratedDescription;
+    if (currentDescription && currentDescription !== hydratedDescription) {
+      (mergedHydration as Record<string, unknown>).previous_description = currentDescription;
+    }
   }
 
   if (!currentPostedAt && hydratedPostedAt) {
@@ -1344,10 +1458,32 @@ Deno.serve(async (req) => {
         }
       }
 
+      // === Naukrigulf: Akamai resets plain fetches, so render via the reader's browser engine ===
+      if (!extracted && isNaukrigulfJobUrl(formattedUrl)) {
+        try {
+          const parsed = await fetchNaukrigulfRenderedJob(formattedUrl);
+          if (parsed) {
+            job = markNormalizationStatus(parsed, String(parsed.description || '').length);
+            extracted = true;
+            console.log('Naukrigulf rendered extraction:', job.title);
+          } else {
+            console.warn('Naukrigulf rendered extraction found no usable job; falling back');
+          }
+        } catch (e: unknown) {
+          const msg = e instanceof Error ? e.message : String(e);
+          console.warn('Naukrigulf rendered extraction failed:', msg);
+        }
+      }
       // === Non-LinkedIn: try Firecrawl first ===
+      let firecrawlNote = 'not attempted';
       if (!extracted) {
         const apiKey = Deno.env.get('FIRECRAWL_API_KEY');
+      if (!apiKey) {
+        firecrawlNote = 'not configured';
+        console.warn('FIRECRAWL_API_KEY is not configured; skipping Firecrawl');
+      }
       if (apiKey) {
+        firecrawlNote = 'no response';
         try {
           const scrapeResponse = await fetch('https://api.firecrawl.dev/v1/scrape', {
             method: 'POST',
@@ -1450,12 +1586,16 @@ Deno.serve(async (req) => {
             };
             job = markNormalizationStatus(job, md.length);
             extracted = true;
+            firecrawlNote = 'ok';
             console.log('Firecrawl + AI extracted:', job.title);
           } else {
-            console.warn('Firecrawl failed, trying direct fetch fallback');
+            const bodySnippet = (await scrapeResponse.text().catch(() => '')).slice(0, 200);
+            firecrawlNote = `HTTP ${scrapeResponse.status}${bodySnippet ? ` ${bodySnippet}` : ''}`;
+            console.warn(`Firecrawl failed (${firecrawlNote}), trying direct fetch fallback`);
           }
         } catch (e: unknown) {
           const msg = e instanceof Error ? e.message : String(e);
+          firecrawlNote = `error: ${msg}`;
           console.warn('Firecrawl error:', msg);
         }
       }
@@ -1466,7 +1606,7 @@ Deno.serve(async (req) => {
       try {
         const pageText = await fetchPageText(formattedUrl);
         if (pageText.length < 100) {
-          const message = 'Could not fetch enough content from this page.';
+          const message = `Could not fetch enough content from this page. (Firecrawl: ${firecrawlNote})`;
           return new Response(JSON.stringify({ success: false, error: message, message, fallback: true }), {
             status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
           });
@@ -1521,7 +1661,7 @@ Deno.serve(async (req) => {
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e);
         console.error('All extraction methods failed:', msg);
-        const message = msg || 'Could not extract job data. Try using the "Paste Description" tab.';
+        const message = `${msg || 'Could not extract job data.'} Try using the "Paste Description" tab. (Firecrawl: ${firecrawlNote})`;
         return new Response(JSON.stringify({ success: false, error: message, message, fallback: true }), {
           status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
