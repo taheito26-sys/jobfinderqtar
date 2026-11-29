@@ -106,7 +106,7 @@ export function mapSupabaseAuthError(error: unknown, context: AuthErrorContext):
     return createAuthUiError(
       'EMAIL_ALREADY_REGISTERED',
       'Email already registered',
-      'This email is already registered in the current auth backend. Try sign-in, LinkedIn, or reset password.',
+      'This email is already registered in the current auth backend. Try signing in or resetting the password.',
       'Switch to Sign in and try the existing account path.',
     );
   }
@@ -187,8 +187,8 @@ export function mapSupabaseAuthError(error: unknown, context: AuthErrorContext):
     return createAuthUiError(
       'INVALID_PASSWORD_OR_NO_PASSWORD_ACCOUNT',
       'Could not sign in',
-      'This email could belong to a LinkedIn-only account, a different Supabase project, or the password is incorrect.',
-      'Try LinkedIn, request a password reset, or verify this app is using the same backend where the account was created.',
+      'The email or password is incorrect, or this account belongs to a different Supabase project.',
+      'Check the password and try again, request a password reset, or verify this app is using the same backend where the account was created.',
     );
   }
 
