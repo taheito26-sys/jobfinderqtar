@@ -448,6 +448,7 @@ const JobDetail = () => {
   // Detect listing page and extract metadata for the browser
   const { isListing, totalCount: listingTotalCount } = detectListingPage(job);
   const listingSourceUrl = job?.source_url || job?.apply_url || '';
+  const hasScoreExplanation = Boolean(match?.score_explanation || job?.raw_data?.match_explanation);
 
   return (
     <div className="animate-fade-in">
@@ -844,21 +845,21 @@ const JobDetail = () => {
                 </Card>
               )}
 
-              {(match.match_reasons as any[])?.length > 0 && (
+              {!hasScoreExplanation && (match.match_reasons as any[])?.length > 0 && (
                 <Card>
                   <CardHeader><CardTitle className="text-base flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-score-excellent" />Match Reasons</CardTitle></CardHeader>
                   <CardContent><ul className="space-y-1">{(match.match_reasons as string[]).map((r, i) => <li key={i} className="text-sm text-foreground">✓ {r}</li>)}</ul></CardContent>
                 </Card>
               )}
 
-              {(match.missing_requirements as any[])?.length > 0 && (
+              {!hasScoreExplanation && (match.missing_requirements as any[])?.length > 0 && (
                 <Card>
                   <CardHeader><CardTitle className="text-base flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-score-fair" />Missing</CardTitle></CardHeader>
                   <CardContent><ul className="space-y-1">{(match.missing_requirements as string[]).map((r, i) => <li key={i} className="text-sm text-muted-foreground">— {r}</li>)}</ul></CardContent>
                 </Card>
               )}
 
-              {(match.blockers as any[])?.length > 0 && (
+              {!hasScoreExplanation && (match.blockers as any[])?.length > 0 && (
                 <Card className="border-destructive/30">
                   <CardHeader><CardTitle className="text-base flex items-center gap-2"><XCircle className="w-4 h-4 text-destructive" />Blockers</CardTitle></CardHeader>
                   <CardContent><ul className="space-y-1">{(match.blockers as string[]).map((r, i) => <li key={i} className="text-sm text-destructive">⚠ {r}</li>)}</ul></CardContent>
