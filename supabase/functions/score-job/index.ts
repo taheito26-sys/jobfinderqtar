@@ -1,6 +1,12 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { getPipelineConfig, runPipeline } from "../_shared/ai-pipeline.ts";
+import {
+  buildExplanationFromScores,
+  explainMatchWithRules,
+  scoresFromExplanation,
+  type MatchExplanation,
+} from "../_shared/match-explanations.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -59,6 +65,16 @@ serve(async (req) => {
     const skills = skillsRes.data || [];
     const employment = empRes.data || [];
 
+    const yearsExperience = employment.length > 0
+      ? Math.max(
+        0,
+        Math.round(
+          (Date.now() - new Date(String(employment[employment.length - 1].start_date)).getTime())
+            / (365.25 * 24 * 60 * 60 * 1000),
+        ),
+      )
+      : 0;
+
     const profileSummary = `
 Name: ${profile?.full_name || "N/A"}
 Headline: ${profile?.headline || "N/A"}
@@ -69,6 +85,8 @@ Visa: ${profile?.visa_status || "N/A"}
 Work Auth: ${profile?.work_authorization || "N/A"}
 Seniority: ${profile?.desired_seniority || "N/A"}
 Salary Range: ${profile?.desired_salary_min || 0}-${profile?.desired_salary_max || 0} ${profile?.desired_salary_currency || "USD"}
+Target titles: ${(Array.isArray(profile?.desired_titles) ? profile.desired_titles : []).join(", ") || "N/A"}
+Languages: ${(Array.isArray(profile?.languages) ? profile.languages : []).join(", ") || "N/A"}
 Skills: ${skills.map((s: any) => `${s.skill_name} (${s.proficiency})`).join(", ")}
 Experience: ${employment.map((e: any) => `${e.title} at ${e.company} (${e.start_date} - ${e.is_current ? "Present" : e.end_date})`).join("; ")}
     `.trim();
@@ -104,6 +122,10 @@ CANDIDATE FIT SCORING:
 - missing_requirements: string[] (requirements the candidate doesn't clearly meet)
 - blockers: string[] (dealbreakers like visa issues, missing critical certs)
 - recommendation: "apply" | "review" | "skip"
+- overall_summary: string (one or two sentences explaining the overall score)
+- component_reasons: object with one short, specific sentence per scoring dimension:
+  hard_requirements_reason, skill_overlap_reason, title_relevance_reason, seniority_fit_reason,
+  industry_fit_reason, location_fit_reason, compensation_fit_reason, language_fit_reason, work_auth_fit_reason
 
 BLOCK G — POSTING LEGITIMACY (independent of candidate fit):
 - legitimacy_tier: "high_confidence" | "proceed_with_caution" | "suspicious"
@@ -121,6 +143,15 @@ The overall_score should be a weighted average:
 - industry_fit: 8%, location_fit: 10%, compensation_fit: 7%, language_fit: 5%, work_auth_fit: 5%
 
 Be realistic. If info is missing, score that dimension at 50 (neutral). Never fabricate candidate qualifications.`;
+
+    // Arabic listings are common in Qatar. The deterministic scorer translates
+    // known Arabic titles/skills; the AI should apply the same equivalence.
+    const systemPromptWithArabic = `${systemPrompt}
+
+Arabic handling: job titles and requirements may be written in Arabic (for example
+محاسب = accountant, مهندس مدني = civil engineer, مندوب مبيعات = sales representative,
+موارد بشرية = human resources). Treat Arabic titles/skills as equivalent to their
+English meaning when comparing them with the candidate's English profile.`;
 
     const tools = [{
       type: "function",
@@ -144,6 +175,26 @@ Be realistic. If info is missing, score that dimension at 50 (neutral). Never fa
             missing_requirements: { type: "array", items: { type: "string" } },
             blockers: { type: "array", items: { type: "string" } },
             recommendation: { type: "string", enum: ["apply", "review", "skip"] },
+            overall_summary: { type: "string" },
+            component_reasons: {
+              type: "object",
+              properties: {
+                hard_requirements_reason: { type: "string" },
+                skill_overlap_reason: { type: "string" },
+                title_relevance_reason: { type: "string" },
+                seniority_fit_reason: { type: "string" },
+                industry_fit_reason: { type: "string" },
+                location_fit_reason: { type: "string" },
+                compensation_fit_reason: { type: "string" },
+                language_fit_reason: { type: "string" },
+                work_auth_fit_reason: { type: "string" },
+              },
+              required: [
+                "hard_requirements_reason", "skill_overlap_reason", "title_relevance_reason",
+                "seniority_fit_reason", "industry_fit_reason", "location_fit_reason",
+                "compensation_fit_reason", "language_fit_reason", "work_auth_fit_reason",
+              ],
+            },
             legitimacy_tier: { type: "string", enum: ["high_confidence", "proceed_with_caution", "suspicious"] },
             legitimacy_score: { type: "integer", minimum: 0, maximum: 100 },
             legitimacy_reasons: { type: "array", items: { type: "string" } },
@@ -153,24 +204,95 @@ Be realistic. If info is missing, score that dimension at 50 (neutral). Never fa
             "overall_score", "hard_requirements_score", "skill_overlap_score", "title_relevance_score",
             "seniority_fit_score", "industry_fit_score", "location_fit_score", "compensation_fit_score",
             "language_fit_score", "work_auth_fit_score", "match_reasons", "missing_requirements",
-            "blockers", "recommendation",
+            "blockers", "recommendation", "overall_summary", "component_reasons",
             "legitimacy_tier", "legitimacy_score", "legitimacy_reasons", "legitimacy_flags",
           ],
         },
       },
     }];
 
-    const { result, providerChain } = await runPipeline({
-      config: pipelineConfig,
-      systemPrompt,
-      userPrompt: `CANDIDATE PROFILE:\n${profileSummary}\n\nJOB LISTING:\n${jobSummary}`,
-      tools,
-      toolChoice: { type: "function", function: { name: "score_job_match" } },
-      reviewInstruction: "Verify scoring accuracy. Check that overall_score matches the weighted average. Ensure match_reasons are factual. Verify blockers are real dealbreakers. Adjust any inflated or deflated scores.",
-    });
+    const ruleProfile = {
+      headline: profile?.headline,
+      summary: profile?.summary,
+      location: profile?.location,
+      country: profile?.country,
+      remote_preference: profile?.remote_preference,
+      visa_status: profile?.visa_status,
+      work_authorization: profile?.work_authorization,
+      languages: profile?.languages,
+      desired_seniority: profile?.desired_seniority,
+      desired_salary_min: profile?.desired_salary_min,
+      desired_salary_max: profile?.desired_salary_max,
+      desired_salary_currency: profile?.desired_salary_currency,
+      desired_titles: profile?.desired_titles,
+      desired_industries: profile?.desired_industries,
+      skills,
+      years_experience: yearsExperience,
+    };
 
-    console.log(`[score-job] Pipeline chain: ${providerChain.join(" → ")}`);
-    const scores = JSON.parse(result.tool_arguments);
+    let scores: Record<string, any>;
+    let explanation: MatchExplanation;
+    let scoringMethod: "ai" | "rules";
+    let providerChain: string[] = [];
+    try {
+      const pipelineResult = await runPipeline({
+        config: pipelineConfig,
+        systemPrompt: systemPromptWithArabic,
+        userPrompt: `CANDIDATE PROFILE:\n${profileSummary}\n\nJOB LISTING:\n${jobSummary}`,
+        tools,
+        toolChoice: { type: "function", function: { name: "score_job_match" } },
+        reviewInstruction: "Verify scoring accuracy. Check that overall_score matches the weighted average. Ensure match_reasons are factual. Verify blockers are real dealbreakers. Adjust any inflated or deflated scores.",
+      });
+      providerChain = pipelineResult.providerChain;
+      console.log(`[score-job] Pipeline chain: ${providerChain.join(" → ")}`);
+      scores = JSON.parse(pipelineResult.result.tool_arguments);
+      scoringMethod = "ai";
+      const aiReasons = scores.component_reasons || {};
+      explanation = buildExplanationFromScores(scores, {
+        method: "ai",
+        componentReasons: {
+          hard_requirements: aiReasons.hard_requirements_reason,
+          skill_overlap: aiReasons.skill_overlap_reason,
+          title_relevance: aiReasons.title_relevance_reason,
+          seniority_fit: aiReasons.seniority_fit_reason,
+          industry_fit: aiReasons.industry_fit_reason,
+          location_fit: aiReasons.location_fit_reason,
+          compensation_fit: aiReasons.compensation_fit_reason,
+          language_fit: aiReasons.language_fit_reason,
+          work_auth_fit: aiReasons.work_auth_fit_reason,
+        },
+        reasons: scores.match_reasons,
+        gaps: scores.missing_requirements,
+        blockers: scores.blockers,
+        summary: scores.overall_summary,
+        recommendation: scores.recommendation,
+      });
+      // Recompute the headline score from the same weighted components shown
+      // in the explanation so the number and the breakdown never disagree.
+      scores.overall_score = explanation.overall;
+    } catch (aiError: any) {
+      // No BYOK key, provider outage or malformed AI output: still return a
+      // useful, fully explained score instead of failing the request.
+      console.warn(`[score-job] AI scoring unavailable, using rule-based explanation: ${aiError?.message || aiError}`);
+      explanation = explainMatchWithRules(job as any, ruleProfile as any);
+      const ruleScores = scoresFromExplanation(explanation);
+      scores = {
+        ...ruleScores,
+        overall_score: explanation.overall,
+        match_reasons: explanation.reasons,
+        missing_requirements: explanation.gaps,
+        blockers: explanation.blockers,
+        recommendation: explanation.recommendation,
+        overall_summary: explanation.summary,
+        component_reasons: {},
+        legitimacy_tier: "unknown",
+        legitimacy_score: null,
+        legitimacy_reasons: [],
+        legitimacy_flags: [],
+      };
+      scoringMethod = "rules";
+      providerChain = [];
+    }
 
     // Semantic similarity — computed from stored embeddings only (embeddings are generated
     // separately by the generate-embeddings function, which uses OpenAI directly).
@@ -187,8 +309,24 @@ Be realistic. If info is missing, score that dimension at 50 (neutral). Never fa
       console.warn("Semantic similarity skipped:", embErr.message);
     }
 
+    const componentScores = scoresFromExplanation(explanation);
     const { data: match, error: matchError } = await supabase.from("job_matches").upsert({
-      user_id: userId, job_id, ...scores,
+      user_id: userId,
+      job_id,
+      overall_score: explanation.overall,
+      hard_requirements_score: componentScores.hard_requirements,
+      skill_overlap_score: componentScores.skill_overlap,
+      title_relevance_score: componentScores.title_relevance,
+      seniority_fit_score: componentScores.seniority_fit,
+      industry_fit_score: componentScores.industry_fit,
+      location_fit_score: componentScores.location_fit,
+      compensation_fit_score: componentScores.compensation_fit,
+      language_fit_score: componentScores.language_fit,
+      work_auth_fit_score: componentScores.work_auth_fit,
+      match_reasons: scores.match_reasons || explanation.reasons,
+      missing_requirements: scores.missing_requirements || explanation.gaps,
+      blockers: scores.blockers || explanation.blockers,
+      recommendation: scores.recommendation || explanation.recommendation,
       semantic_similarity: semanticSimilarity,
       scored_at: new Date().toISOString(),
       legitimacy_tier: scores.legitimacy_tier || "unknown",
@@ -199,15 +337,32 @@ Be realistic. If info is missing, score that dimension at 50 (neutral). Never fa
 
     if (matchError) throw matchError;
 
+    // Persist the explanation alongside the job. job_matches has no JSON column
+    // for it, but raw_data is already the job's metadata bag (flags, salary,
+    // fingerprint) and is returned with the job detail, so the panel survives
+    // reloads without a schema migration.
+    try {
+      await supabase.from("jobs").update({
+        raw_data: { ...(job.raw_data || {}), match_explanation: explanation },
+      }).eq("id", job_id).eq("user_id", userId);
+    } catch (persistError: any) {
+      console.warn("[score-job] Could not persist explanation on job:", persistError?.message || persistError);
+    }
+
     await supabase.from("activity_log").insert({
       user_id: userId,
       action: "scored_job",
       entity_type: "job_match",
       entity_id: match.id,
-      details: { job_title: job.title, company: job.company, score: scores.overall_score, ai_pipeline: pipelineConfig.enabled, ai_chain: providerChain },
+      details: { job_title: job.title, company: job.company, score: explanation.overall, ai_pipeline: pipelineConfig.enabled, ai_chain: providerChain, scoring_method: scoringMethod },
     });
 
-    return new Response(JSON.stringify({ ...match, ai_chain: providerChain }), {
+    return new Response(JSON.stringify({
+      ...match,
+      ai_chain: providerChain,
+      scoring_method: scoringMethod,
+      score_explanation: explanation,
+    }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (error: any) {

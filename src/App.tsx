@@ -15,6 +15,7 @@ const Profile = lazy(() => import("@/pages/Profile"));
 const CVLibrary = lazy(() => import("@/pages/CVLibrary"));
 const JobFeed = lazy(() => import("@/pages/JobFeed"));
 const JobDetail = lazy(() => import("@/pages/JobDetail"));
+const MarketInsights = lazy(() => import("@/pages/MarketInsights"));
 const TailoringReview = lazy(() => import("@/pages/TailoringReview"));
 const Applications = lazy(() => import("@/pages/Applications"));
 const FollowUpInbox = lazy(() => import("@/pages/FollowUpInbox"));
@@ -61,6 +62,7 @@ const App = () => (
               <Route path="/cv-library" element={<ProtectedRoute><CVLibrary /></ProtectedRoute>} />
               <Route path="/jobs" element={<ProtectedRoute><JobFeed /></ProtectedRoute>} />
               <Route path="/jobs/:id" element={<ProtectedRoute><JobDetail /></ProtectedRoute>} />
+              <Route path="/market" element={<ProtectedRoute><MarketInsights /></ProtectedRoute>} />
               <Route path="/tailoring" element={<ProtectedRoute><TailoringReview /></ProtectedRoute>} />
               <Route path="/applications" element={<ProtectedRoute><Applications /></ProtectedRoute>} />
               <Route path="/follow-up" element={<ProtectedRoute><FollowUpInbox /></ProtectedRoute>} />

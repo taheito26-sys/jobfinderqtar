@@ -22,6 +22,7 @@ import ATSScoreChecker from '@/components/ATSScoreChecker';
 import QuickApplyButton from '@/components/QuickApplyButton';
 import ListingJobsBrowser from '@/components/ListingJobsBrowser';
 import { JobFlagsPanel } from '@/components/JobFlagsBadges';
+import MatchExplanationPanel from '@/components/MatchExplanationPanel';
 import { formatJobDate, getBestJobDescriptionCandidate } from '@/lib/job-date';
 
 function isLinkedInSource(job: any): boolean {
@@ -207,9 +208,14 @@ const JobDetail = () => {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
       setMatch(data);
+      setJob((previous: any) => previous ? {
+        ...previous,
+        raw_data: { ...(previous.raw_data || {}), match_explanation: data.score_explanation },
+      } : previous);
       await logEvent('job_scored', { overall_score: data.overall_score });
       const scoreAi = data?.ai_chain?.length ? ` • ${data.ai_chain.join(' → ')}` : '';
-      toast({ title: 'Job scored!', description: `Match score: ${data.overall_score}/100${scoreAi}` });
+      const scoringNote = data?.scoring_method === 'rules' ? ' • rule-based explanation' : scoreAi;
+      toast({ title: 'Job scored!', description: `Match score: ${data.overall_score}/100${scoringNote}` });
     } catch (err: any) {
       toast({ title: 'Scoring failed', description: err.message, variant: 'destructive' });
     }
@@ -436,18 +442,6 @@ const JobDetail = () => {
 
   if (loading) return <div className="animate-fade-in p-8 text-center text-muted-foreground">Loading...</div>;
   if (!job) return <div className="p-8 text-center text-muted-foreground">Job not found.</div>;
-
-  const scoreBreakdown = match ? [
-    { label: 'Hard Requirements', score: match.hard_requirements_score },
-    { label: 'Skill Overlap', score: match.skill_overlap_score },
-    { label: 'Title Relevance', score: match.title_relevance_score },
-    { label: 'Seniority Fit', score: match.seniority_fit_score },
-    { label: 'Industry Fit', score: match.industry_fit_score },
-    { label: 'Location Fit', score: match.location_fit_score },
-    { label: 'Compensation Fit', score: match.compensation_fit_score },
-    { label: 'Language Fit', score: match.language_fit_score },
-    { label: 'Work Auth Fit', score: match.work_auth_fit_score },
-  ] : [];
 
   const nextProvider = getNextProvider();
 
@@ -770,20 +764,7 @@ const JobDetail = () => {
 
           {match ? (
             <>
-              <Card>
-                <CardHeader><CardTitle className="text-base">Score Breakdown</CardTitle></CardHeader>
-                <CardContent className="space-y-3">
-                  {scoreBreakdown.map(({ label, score }) => (
-                    <div key={label}>
-                      <div className="flex justify-between text-sm mb-1">
-                        <span className="text-muted-foreground">{label}</span>
-                        <span className="font-mono text-foreground">{score}</span>
-                      </div>
-                      <Progress value={score} className="h-1.5" />
-                    </div>
-                  ))}
-                </CardContent>
-              </Card>
+              <MatchExplanationPanel match={match} job={job} />
 
               {/* Requirements vs Skills Matrix */}
               {(job.requirements as any[])?.length > 0 && (

@@ -1,5 +1,6 @@
 import { fetchLinkedInSearch, type LinkedInSearchInput, type LinkedInJobSnippet } from './linkedin-search.ts';
 import { normalizeLinkedInJob } from './linkedin-normalize.ts';
+import { normalizeMultilingualText, queryVariants } from './job-synonyms.ts';
 
 export type LinkedInProfileContext = {
   desiredTitles: string[];
@@ -63,11 +64,9 @@ const TITLE_STOPWORDS = new Set([
 ]);
 
 function normalizeText(value: string): string {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  // Arabic postings are translated to English keywords and kept as Arabic
+  // tokens too, so a candidate with an English profile can match "محاسب".
+  return normalizeMultilingualText(String(value || ''));
 }
 
 function tokenize(value: string): string[] {
@@ -134,22 +133,28 @@ export function buildLinkedInSearchVariants(input: {
   const keywords = String(input.keywords || '').trim();
 
   if (keywords) {
-    seeds.add(keywords);
-    buildTitleVariants(keywords).forEach((variant) => seeds.add(variant));
+    queryVariants(keywords).forEach((variant) => {
+      seeds.add(variant);
+      buildTitleVariants(variant).forEach((titleVariant) => seeds.add(titleVariant));
+    });
   }
 
   const profileTitles = input.profile?.desiredTitles ?? [];
   profileTitles.forEach((title) => {
     const trimmed = String(title || '').trim();
     if (!trimmed) return;
-    seeds.add(trimmed);
-    buildTitleVariants(trimmed).forEach((variant) => seeds.add(variant));
+    queryVariants(trimmed).forEach((variant) => {
+      seeds.add(variant);
+      buildTitleVariants(variant).forEach((titleVariant) => seeds.add(titleVariant));
+    });
   });
 
   const headline = String(input.profile?.headline || '').trim();
   if (headline) {
-    seeds.add(headline);
-    buildTitleVariants(headline).forEach((variant) => seeds.add(variant));
+    queryVariants(headline).forEach((variant) => {
+      seeds.add(variant);
+      buildTitleVariants(variant).forEach((titleVariant) => seeds.add(titleVariant));
+    });
   }
 
   return [...seeds].slice(0, 10);

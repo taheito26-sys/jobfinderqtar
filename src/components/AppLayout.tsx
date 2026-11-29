@@ -4,7 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import {
   LayoutDashboard, User, FileText, Rss, Settings, Send, ClipboardList,
-  LogOut, Menu, X, ChevronLeft, Briefcase, GitCompare, Bell as BellIcon, Inbox, BookOpen, ShieldAlert
+  LogOut, Menu, X, ChevronLeft, Briefcase, GitCompare, Bell as BellIcon, Inbox, BookOpen, ShieldAlert, BarChart3
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import NotificationBell from '@/components/NotificationBell';
@@ -15,6 +15,7 @@ const navItems = [
   { to: '/profile', icon: User, label: 'Profile' },
   { to: '/cv-library', icon: FileText, label: 'CV Library' },
   { to: '/jobs', icon: Rss, label: 'Job Feed' },
+  { to: '/market', icon: BarChart3, label: 'Market Insights' },
   { to: '/subscriptions', icon: BellIcon, label: 'Subscriptions' },
   { to: '/tailoring', icon: GitCompare, label: 'Tailoring' },
   { to: '/applications', icon: Send, label: 'Applications' },

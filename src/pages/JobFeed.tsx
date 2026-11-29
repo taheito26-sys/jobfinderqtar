@@ -30,6 +30,7 @@ import ImportJobDialog from '@/components/ImportJobDialog';
 import BulkSearchDialog from '@/components/BulkSearchDialog';
 import { JobWarningBadge, resolveJobFlags } from '@/components/JobFlagsBadges';
 import { hasScamWarning } from '../../supabase/functions/_shared/job-flags';
+import { matchesJobSearch } from '../../supabase/functions/_shared/job-synonyms';
 import JobSearchHub from '@/components/JobSearchHub';
 import { formatDistanceToNow } from 'date-fns';
 import QuickApplyButton from '@/components/QuickApplyButton';
@@ -501,7 +502,7 @@ const JobFeed = () => {
       // Hide archived jobs unless explicitly viewing them
       if (statusFilter !== 'archived' && j.status === 'archived') return false;
       if (statusFilter === 'archived' && j.status !== 'archived') return false;
-      const matchesSearch = !search || j.title.toLowerCase().includes(search.toLowerCase()) || j.company.toLowerCase().includes(search.toLowerCase()) || (j.location || '').toLowerCase().includes(search.toLowerCase());
+      const matchesSearch = matchesJobSearch(j, search);
       const keywordHaystack = [j.title, j.company, j.location, j.description, ...(Array.isArray(j.requirements) ? j.requirements : [])]
         .filter(Boolean)
         .join(' ')

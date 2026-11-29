@@ -33,6 +33,7 @@ import { searchTanqeeb } from "./tanqeeb-search.ts";
 import { canonicalJobUrl, jobFingerprintKey, normalizeCompanyForFingerprint, normalizeTitleForFingerprint } from "./job-fingerprint.ts";
 import { normalizeSalary } from "./salary-normalizer.ts";
 import { normalizeJobDates } from "./date-normalizer.ts";
+import { queryVariants } from "./job-synonyms.ts";
 
 export type JobSource = "linkedin" | "indeed" | "bayt" | "gulftalent" | "naukrigulf" | "qatarliving" | "tanqeeb";
 
@@ -146,10 +147,10 @@ function buildExternalVariants(
   keywords: string,
   profile?: LinkedInProfileContext | null
 ): string[] {
-  if (!profile) return [keywords];
+  if (!profile) return queryVariants(keywords);
   const all = buildLinkedInSearchVariants({ keywords, profile });
   const capped = all.slice(0, EXTERNAL_VARIANT_LIMIT);
-  return capped.length > 0 ? capped : [keywords];
+  return capped.length > 0 ? capped : queryVariants(keywords);
 }
 
 /**
