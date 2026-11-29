@@ -34,6 +34,11 @@ function hasMeaningfulDescription(value?: string | null) {
   return Boolean(String(value || "").trim().length >= 250);
 }
 
+function needsHydration(job: JobRow) {
+  const url = String(job.apply_url || job.source_url || "").trim();
+  return !hasMeaningfulDescription(job.description) && Boolean(url);
+}
+
 function clip(value: unknown, max = 200) {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   return (text || "").slice(0, max);
@@ -171,7 +176,11 @@ Deno.serve(async (req) => {
     const jobs = (jobsRes.data ?? []) as JobRow[];
     const matchIds = new Set((matchesRes.data ?? []).map((match: MatchRow) => match.job_id));
 
-    const targets = jobs.filter((job) => !hasMeaningfulDescription(job.description) || !matchIds.has(job.id));
+    const targets = jobs
+      .filter((job) => !hasMeaningfulDescription(job.description) || !matchIds.has(job.id))
+      // Hydration targets first: they make progress even when scoring is unavailable
+      // (e.g. no AI key), so unmatched jobs cannot starve them out of the batch window.
+      .sort((a, b) => Number(needsHydration(b)) - Number(needsHydration(a)));
     const batch = targets.slice(0, batchLimit);
     const remaining = Math.max(targets.length - batch.length, 0);
 
@@ -192,10 +201,10 @@ Deno.serve(async (req) => {
 
     for (const job of batch) {
       const url = String(job.apply_url || job.source_url || "").trim();
-      const needsHydration = !hasMeaningfulDescription(job.description) && Boolean(url);
-      const needsScore = !matchIds.has(job.id) || needsHydration;
+      const jobNeedsHydration = needsHydration(job);
+      const needsScore = !matchIds.has(job.id) || jobNeedsHydration;
 
-      if (needsHydration) {
+      if (jobNeedsHydration) {
         try {
           const hydrateResult = await invokeFunction("scrape-job-url", serviceRoleKey, {
             user_id: job.user_id,
