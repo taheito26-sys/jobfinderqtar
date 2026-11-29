@@ -406,6 +406,25 @@ async function fetchLinkedInPageHtml(url: string): Promise<string> {
   return await res.text();
 }
 
+/** Rotating cursors so successive fallbacks don't always start with the first desired title. */
+let indeedSeedRotation = 0;
+let fallbackQueryRotation = 0;
+
+/** Trim, drop empties, and de-duplicate case-insensitively while keeping the original casing. */
+function dedupeSearchQueries(values: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const queries: string[] = [];
+  for (const value of values) {
+    const query = String(value || '').trim();
+    if (!query) continue;
+    const key = query.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    queries.push(query);
+  }
+  return queries;
+}
+
 function pickIndeedSearchSeed(profile: LinkedInProfileContext | null, url: string): string {
   try {
     const parsed = new URL(url);
@@ -415,8 +434,14 @@ function pickIndeedSearchSeed(profile: LinkedInProfileContext | null, url: strin
     /* ignore */
   }
 
-  const fromProfile = profile?.desiredTitles?.find((title) => String(title || '').trim());
-  return String(fromProfile || profile?.headline || 'Qatar').trim() || 'Qatar';
+  const titles = dedupeSearchQueries(profile?.desiredTitles || []);
+  if (titles.length > 0) {
+    const seed = titles[indeedSeedRotation % titles.length];
+    indeedSeedRotation = (indeedSeedRotation + 1) % titles.length;
+    return seed;
+  }
+
+  return String(profile?.headline || 'Qatar').trim() || 'Qatar';
 }
 
 async function searchIndeedFromUrl(
@@ -486,26 +511,47 @@ async function searchIndeedFromUrl(
     : resultJobs;
 
   if (finalJobs.length === 0) {
-    const fallbackQuery = profileContext?.desiredTitles?.[0] || profileContext?.headline || initialSeed || 'Qatar';
-    const fallback = await searchAllSources({
-      keywords: fallbackQuery,
-      location,
-      limit: 20,
-      perSourceLimit: 10,
-      sources: {
-        linkedin: true,
-        indeed: false,
-        bayt: true,
-        gulftalent: true,
-      },
-      profile: profileContext,
-    });
-    finalJobs = fallback.jobs || [];
+    const titleQueries = dedupeSearchQueries(profileContext?.desiredTitles || []);
+    const fallbackQueries = titleQueries.length > 0
+      ? titleQueries
+      : [profileContext?.headline || initialSeed || 'Qatar'];
+    const start = fallbackQueryRotation % fallbackQueries.length;
+    const attempts: Array<Record<string, unknown>> = [];
+
+    // Rotate through the profile's desired titles (up to three per request) instead
+    // of always retrying with the first one; stop as soon as a query returns jobs.
+    for (let i = 0; i < Math.min(3, fallbackQueries.length); i += 1) {
+      const fallbackQuery = fallbackQueries[(start + i) % fallbackQueries.length];
+      const fallback = await searchAllSources({
+        keywords: fallbackQuery,
+        location,
+        limit: 20,
+        perSourceLimit: 10,
+        sources: {
+          linkedin: true,
+          indeed: false,
+          bayt: true,
+          gulftalent: true,
+        },
+        profile: profileContext,
+      });
+      const jobs = fallback.jobs || [];
+      attempts.push({
+        query: fallbackQuery,
+        counts: fallback.counts,
+        sources_with_results: fallback.sources_with_results,
+        returned: jobs.length,
+      });
+      if (jobs.length > 0) {
+        finalJobs = jobs;
+        break;
+      }
+    }
+
+    fallbackQueryRotation = (start + 1) % fallbackQueries.length;
     debug.push({
       fallback: 'multi_source',
-      query: fallbackQuery,
-      counts: fallback.counts,
-      sources_with_results: fallback.sources_with_results,
+      queries: attempts,
       returned: finalJobs.length,
     });
   }
