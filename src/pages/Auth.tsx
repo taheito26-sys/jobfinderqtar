@@ -6,8 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { Briefcase, ArrowRight, ChevronDown, Linkedin } from 'lucide-react';
-import { Separator } from '@/components/ui/separator';
+import { Briefcase, ArrowRight, ChevronDown } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { formatAuthBackendLabel, getAuthDebugInfo } from '@/lib/auth-debug';
@@ -18,7 +17,6 @@ const Auth = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [linkedinLoading, setLinkedinLoading] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -97,28 +95,6 @@ const Auth = () => {
     }
   };
 
-  const handleLinkedInLogin = async () => {
-    setLinkedinLoading(true);
-    try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'linkedin_oidc',
-        options: { redirectTo: window.location.origin + '/' },
-      });
-      if (error) throw error;
-    } catch (error: any) {
-      const mappedError = mapSupabaseAuthError(error, { operation: 'oauth_sign_in', provider: 'linkedin_oidc' });
-      toast({
-        title: mappedError.title,
-        description: mappedError.recommendedAction
-          ? `${mappedError.description} ${mappedError.recommendedAction}`
-          : mappedError.description,
-        variant: 'destructive',
-      });
-    } finally {
-      setLinkedinLoading(false);
-    }
-  };
-
   return (
     <div className="min-h-[100dvh] flex items-center justify-center bg-background p-4">
       <div className="w-full max-w-md space-y-6">
@@ -138,25 +114,6 @@ const Auth = () => {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <Button
-              variant="outline"
-              className="w-full"
-              onClick={handleLinkedInLogin}
-              disabled={linkedinLoading}
-            >
-              <Linkedin className="w-4 h-4 mr-2 text-[#0A66C2]" />
-              {linkedinLoading ? 'Redirecting...' : 'Continue with LinkedIn'}
-            </Button>
-
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <Separator className="w-full" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-card px-2 text-muted-foreground">or</span>
-              </div>
-            </div>
-
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
@@ -208,16 +165,13 @@ const Auth = () => {
                 <ul className="list-disc space-y-1 pl-4">
                   <li>Password login only works for accounts that actually have a password in this auth backend.</li>
                   <li>Same email does not guarantee the same account across different Supabase projects.</li>
-                  <li>An account created with LinkedIn may fail password login unless a password was later set.</li>
-                  <li>If LinkedIn is disabled in Supabase, LinkedIn-created accounts may be locked out.</li>
                   <li>Reset password only helps password-based accounts in the current backend.</li>
                 </ul>
               </CollapsibleContent>
             </Collapsible>
 
             {isLogin && (
-              <div className="flex items-center justify-between gap-3 text-sm">
-                <p className="text-muted-foreground">If this account came from LinkedIn, password login may not work unless a password was later added.</p>
+              <div className="flex items-center justify-end text-sm">
                 <Button type="button" variant="link" className="px-0" onClick={handlePasswordReset} disabled={resetLoading}>
                   {resetLoading ? 'Sending...' : 'Forgot password?'}
                 </Button>

@@ -154,15 +154,19 @@ const ListingJobsBrowser = ({ keywords, location, totalCount, sourceUrl }: Listi
   useEffect(() => {
     if (!user) return;
     Promise.all([
-      supabase.from('candidate_profiles').select('desired_job_titles, skills').eq('user_id', user.id).maybeSingle(),
+      supabase.from('profiles_v2').select('desired_titles').eq('user_id', user.id).maybeSingle(),
+      supabase.from('profile_skills').select('skill_name').eq('user_id', user.id),
       supabase.from('user_preferences').select('key, value').eq('user_id', user.id).in('key', ['preferred_location']),
-    ]).then(([profileRes, prefRes]) => {
+    ]).then(([profileRes, skillsRes, prefRes]) => {
       const profile = profileRes.data;
+      const skills = (skillsRes.data ?? [])
+        .map((row) => row.skill_name)
+        .filter((name): name is string => Boolean(name));
       const prefs = prefRes.data || [];
       const prefLoc = prefs.find((p: any) => p.key === 'preferred_location')?.value;
       setUserProfile({
-        desiredTitle: (profile?.desired_job_titles as string[] | null)?.[0] || '',
-        desiredSkills: (profile?.skills as string[] | null) || [],
+        desiredTitle: ((profile?.desired_titles as string[] | null) ?? [])[0] || '',
+        desiredSkills: skills,
         preferredLocation: prefLoc || '',
       });
     });
