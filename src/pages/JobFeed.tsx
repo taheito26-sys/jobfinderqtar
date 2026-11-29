@@ -1258,7 +1258,7 @@ const JobFeed = () => {
         </DialogContent>
       </Dialog>
 
-      <ImportJobDialog open={importOpen} onOpenChange={setImportOpen} onJobAdded={(job) => setJobs([job, ...jobs])} />
+      <ImportJobDialog open={importOpen} onOpenChange={setImportOpen} onJobsAdded={(newJobs) => setJobs((prev) => [...newJobs, ...prev])} />
       <BulkSearchDialog open={bulkSearchOpen} onOpenChange={setBulkSearchOpen} onJobsAdded={(newJobs) => setJobs([...newJobs, ...jobs])} />
     </div>
   );

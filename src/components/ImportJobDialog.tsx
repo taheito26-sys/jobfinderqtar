@@ -20,7 +20,7 @@ import { Loader2, Globe, Check, Linkedin, ClipboardPaste, CheckCircle2, Search, 
 interface ImportJobDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onJobAdded: (job: any) => void;
+  onJobsAdded: (jobs: any[]) => void;
 }
 
 interface ListingFilters {
@@ -117,7 +117,7 @@ async function scrapeOrParse(url: string, manualDescription?: string, userId?: s
   return { success: true, job: data.job };
 }
 
-const ImportJobDialog = ({ open, onOpenChange, onJobAdded }: ImportJobDialogProps) => {
+const ImportJobDialog = ({ open, onOpenChange, onJobsAdded }: ImportJobDialogProps) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const [url, setUrl] = useState('');
@@ -297,7 +297,7 @@ const ImportJobDialog = ({ open, onOpenChange, onJobAdded }: ImportJobDialogProp
         await Promise.all([
           hydrateImportedJobs(jobTargets),
         ]);
-        onJobAdded(data);
+        onJobsAdded(data);
         const msg = skipped > 0
           ? `Imported ${data.length} jobs! (${skipped} duplicates skipped)`
           : `Imported ${data.length} jobs!`;
@@ -366,7 +366,7 @@ const ImportJobDialog = ({ open, onOpenChange, onJobAdded }: ImportJobDialogProp
           description: data.description,
         }]),
       ]);
-      onJobAdded(data);
+      onJobsAdded([data]);
       onOpenChange(false);
       resetState();
       toast({ title: isLI ? 'LinkedIn job imported!' : 'Job imported!' });
