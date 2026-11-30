@@ -139,7 +139,10 @@ async function callAnthropic(
   toolChoice?: any,
   maxTokens = 8192
 ): Promise<{ tool_arguments: string }> {
-  if (!config.apiKey) throw Object.assign(new Error(`${config.name} API key is not configured`), { status: 400 });
+  if (!config.apiKey) throw Object.assign(
+    new Error(`${config.name} API key is not configured. Add it in Settings → AI Provider.`),
+    { status: 400, code: "ai_key_missing" },
+  );
 
   const systemMsg = messages.find((m: any) => m.role === "system")?.content || "";
   const userMsgs = messages.filter((m: any) => m.role !== "system");
@@ -180,7 +183,10 @@ async function callOpenAICompat(
   tools?: any[],
   toolChoice?: any
 ): Promise<{ tool_arguments: string }> {
-  if (!config.apiKey) throw Object.assign(new Error(`${config.name} API key is not configured`), { status: 400 });
+  if (!config.apiKey) throw Object.assign(
+    new Error(`${config.name} API key is not configured. Add it in Settings → AI Provider.`),
+    { status: 400, code: "ai_key_missing" },
+  );
 
   const body: any = { model: config.model, messages };
   if (tools) body.tools = tools;
@@ -208,7 +214,10 @@ async function callOpenAICompat(
 
 /** Call AI with text-only response (no tool calling) */
 export async function callProviderText(config: ProviderConfig, messages: any[]): Promise<string> {
-  if (!config.apiKey) throw Object.assign(new Error(`${config.name} API key is not configured`), { status: 400 });
+  if (!config.apiKey) throw Object.assign(
+    new Error(`${config.name} API key is not configured. Add it in Settings → AI Provider.`),
+    { status: 400, code: "ai_key_missing" },
+  );
 
   if (config.provider === "anthropic") {
     const systemMsg = messages.find((m: any) => m.role === "system")?.content || "";

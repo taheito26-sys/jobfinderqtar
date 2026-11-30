@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
+import { ToastAction } from '@/components/ui/toast';
 import {
   ArrowLeft, ExternalLink, MapPin, Building2, AlertTriangle, CheckCircle2, XCircle,
   Zap, FileText, Send, Loader2, Mail, Linkedin, CheckSquare, RefreshCw, Settings, Bot, Archive,
@@ -24,6 +25,7 @@ import ListingJobsBrowser from '@/components/ListingJobsBrowser';
 import { JobFlagsPanel } from '@/components/JobFlagsBadges';
 import MatchExplanationPanel from '@/components/MatchExplanationPanel';
 import { formatJobDate, getBestJobDescriptionCandidate } from '@/lib/job-date';
+import { getFunctionErrorDetails, isMissingAiKey } from '@/lib/function-error';
 
 function isLinkedInSource(job: any): boolean {
   if (!job) return false;
@@ -99,6 +101,7 @@ const JobDetail = () => {
   // AI provider state
   const [currentProvider, setCurrentProvider] = useState('openai');
   const [pipelineEnabled, setPipelineEnabled] = useState(false);
+  const [aiKeyConfigured, setAiKeyConfigured] = useState<boolean | null>(null);
   const [lastAiChain, setLastAiChain] = useState<string[]>([]);
 
   // Retry countdown state
@@ -114,12 +117,15 @@ const JobDetail = () => {
   useEffect(() => {
     if (!user) return;
     supabase.from('user_preferences').select('key, value').eq('user_id', user.id)
-      .in('key', ['ai_provider', 'ai_pipeline_enabled'])
+      .in('key', ['ai_provider', 'ai_pipeline_enabled', 'ai_api_key', 'ai_key_openai', 'ai_key_gemini', 'ai_key_anthropic'])
       .then(({ data }) => {
-        (data || []).forEach((p: any) => {
-          if (p.key === 'ai_provider') setCurrentProvider(p.value || 'openai');
-          if (p.key === 'ai_pipeline_enabled') setPipelineEnabled(p.value === 'true');
-        });
+        const prefs: Record<string, string> = {};
+        (data || []).forEach((p: any) => { prefs[p.key] = p.value || ''; });
+        const provider = prefs['ai_provider'] || 'openai';
+        setCurrentProvider(provider);
+        setPipelineEnabled(prefs['ai_pipeline_enabled'] === 'true');
+        const key = prefs['ai_api_key'] || prefs[`ai_key_${provider}`];
+        setAiKeyConfigured(Boolean(key && key.trim()));
       });
   }, [user]);
 
@@ -200,6 +206,20 @@ const JobDetail = () => {
     });
   };
 
+  const showAiKeyMissingToast = () => {
+    toast({
+      title: `${PROVIDER_LABELS[currentProvider] || 'AI provider'} key not configured`,
+      description: 'Add your API key in Settings → AI Provider, then try again.',
+      variant: 'destructive',
+      duration: 12000,
+      action: (
+        <ToastAction altText="Open AI settings" onClick={() => navigate('/settings')}>
+          Open Settings
+        </ToastAction>
+      ),
+    });
+  };
+
   const scoreJob = async () => {
     if (!user || !id) return;
     setScoring(true);
@@ -217,7 +237,12 @@ const JobDetail = () => {
       const scoringNote = data?.scoring_method === 'rules' ? ' • rule-based explanation' : scoreAi;
       toast({ title: 'Job scored!', description: `Match score: ${data.overall_score}/100${scoringNote}` });
     } catch (err: any) {
-      toast({ title: 'Scoring failed', description: err.message, variant: 'destructive' });
+      const details = await getFunctionErrorDetails(err);
+      if (isMissingAiKey(details)) {
+        showAiKeyMissingToast();
+      } else {
+        toast({ title: 'Scoring failed', description: details.message, variant: 'destructive' });
+      }
     }
     setScoring(false);
   };
@@ -233,13 +258,22 @@ const JobDetail = () => {
       setResearchExpanded(true);
       toast({ title: 'Deep research complete', description: `${job?.company} analysed across 6 axes.` });
     } catch (err: any) {
-      toast({ title: 'Research failed', description: err.message, variant: 'destructive' });
+      const details = await getFunctionErrorDetails(err);
+      if (isMissingAiKey(details)) {
+        showAiKeyMissingToast();
+      } else {
+        toast({ title: 'Research failed', description: details.message, variant: 'destructive' });
+      }
     }
     setResearching(false);
   };
 
   const tailorDocument = async (docType: 'cv' | 'cover_letter') => {
     if (!user || !id) return;
+    if (aiKeyConfigured === false) {
+      showAiKeyMissingToast();
+      return;
+    }
     const setter = docType === 'cv' ? setTailoring : setTailoringCL;
     setter(true);
     setLastAiChain([]);
@@ -296,7 +330,8 @@ const JobDetail = () => {
       });
       navigate('/tailoring');
     } catch (err: any) {
-      const msg = err.message || '';
+      const details = await getFunctionErrorDetails(err);
+      const msg = details.message;
       if (msg.includes('Profile not found') || msg.includes('profile')) {
         toast({
           title: 'Profile is empty',
@@ -304,6 +339,8 @@ const JobDetail = () => {
           variant: 'destructive',
           duration: 8000,
         });
+      } else if (isMissingAiKey(details)) {
+        showAiKeyMissingToast();
       } else {
         toast({ title: 'Tailoring failed', description: msg, variant: 'destructive' });
       }
@@ -597,6 +634,19 @@ const JobDetail = () => {
                   </Link>
                 </div>
               </div>
+              {aiKeyConfigured === false && (
+                <div className="mt-2 pt-2 border-t border-border flex items-center justify-between gap-2">
+                  <p className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    No API key saved. Scoring and tailoring will fail.
+                  </p>
+                  <Link to="/settings">
+                    <Button variant="outline" size="sm" className="h-7 text-xs shrink-0">
+                      Add key
+                    </Button>
+                  </Link>
+                </div>
+              )}
               {lastAiChain.length > 0 && (
                 <div className="mt-2 pt-2 border-t border-border">
                   <p className="text-[10px] text-muted-foreground uppercase tracking-wide mb-1">Last AI chain used</p>

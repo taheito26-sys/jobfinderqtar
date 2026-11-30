@@ -12,6 +12,7 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { getFunctionErrorDetails } from '@/lib/function-error';
 import { Plug, Shield, Bell, Loader2, CheckCircle2, XCircle, Zap, GitBranch, ShieldAlert } from 'lucide-react';
 
 type ConnectionStatus = 'idle' | 'testing' | 'success' | 'error';
@@ -89,9 +90,10 @@ const SettingsPage = () => {
         toast({ title: 'Connection test passed', description: `Model: ${data.model || 'OK'}` });
       }
     } catch (err: any) {
+      const details = await getFunctionErrorDetails(err);
       setTestStatus('error');
-      setTestMessage(err.message || 'Connection failed');
-      toast({ title: 'Connection test failed', description: err.message, variant: 'destructive' });
+      setTestMessage(details.message);
+      toast({ title: 'Connection test failed', description: details.message, variant: 'destructive' });
     }
   };
 

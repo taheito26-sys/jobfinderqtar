@@ -222,12 +222,15 @@ Missing: ${JSON.stringify(match.missing_requirements)}` : ""}${atsFixInstruction
     });
   } catch (error: any) {
     console.error("tailor-cv error:", error);
-    const is429 = error.status === 429 || error.message?.includes("Rate limited");
+    const message = error.message || "Unknown error";
+    const is429 = error.status === 429
+      || /rate limit|too many requests|\b429\b/i.test(message);
     const is402 = error.status === 402 || error.message?.includes("Credits");
-    
+
     if (is429) {
       return new Response(JSON.stringify({ 
         error: "AI provider is rate limited. Please wait 30-60 seconds and try again.",
+        code: "ai_rate_limited",
         fallback: true,
       }), {
         status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -236,13 +239,15 @@ Missing: ${JSON.stringify(match.missing_requirements)}` : ""}${atsFixInstruction
     if (is402) {
       return new Response(JSON.stringify({ 
         error: "AI credits exhausted. Add funds in Settings → Workspace → Usage.",
+        code: "ai_credits_exhausted",
         retryable: false,
       }), {
         status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    
-    return new Response(JSON.stringify({ error: error.message || "Unknown error" }), {
+
+    const code = error.code || (/api key is not configured/i.test(message) ? "ai_key_missing" : undefined);
+    return new Response(JSON.stringify({ error: message, ...(code ? { code } : {}) }), {
       status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
