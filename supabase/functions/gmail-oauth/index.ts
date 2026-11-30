@@ -4,11 +4,19 @@
  * Manages the Google OAuth grant used to scan job-alert emails.
  *
  * Flow (all steps authenticated with the caller's Supabase JWT):
- *   1. { action: "authorize", redirectUri }  -> consent URL to send the user to
- *   2. { action: "callback", code, redirectUri } -> exchanges the code, stores
- *      the refresh token server-side
- *   3. { action: "status" }     -> connection state for the settings UI
- *   4. { action: "disconnect" } -> revokes at Google and deletes the row
+ *   1. { action: "connect", providerToken, providerRefreshToken }
+ *      -> imports the Google grant that Supabase Auth just obtained through
+ *         linkIdentity(), verifies it can read Gmail and stores the refresh
+ *         token server-side. This is the path the settings UI uses: the app
+ *         never talks to Google directly, it goes through Supabase's already
+ *         registered Google callback.
+ *   2. { action: "authorize", redirectUri }  -> consent URL for a dedicated
+ *      Google OAuth client (fallback for projects that register the app URL
+ *      as a redirect URI in Google Cloud).
+ *   3. { action: "callback", code, redirectUri } -> exchanges the code, stores
+ *      the refresh token server-side (same dedicated-client fallback).
+ *   4. { action: "status" }     -> connection state for the settings UI
+ *   5. { action: "disconnect" } -> revokes at Google and deletes the row
  *
  * The code exchange is deliberately NOT a public redirect endpoint: Google
  * redirects back to the app itself, and the authenticated frontend posts the
@@ -21,6 +29,7 @@ import {
   GMAIL_SCOPE,
   exchangeCodeForTokens,
   getProfileEmail,
+  refreshAccessToken,
 } from "../_shared/gmail-client.ts";
 
 const corsHeaders = {
@@ -33,6 +42,18 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+/**
+ * Prove the token can actually read Gmail (users.getProfile needs a Gmail
+ * scope) and learn the mailbox address. getProfileEmail() returns "" instead
+ * of throwing, so an empty address is treated as a failed verification.
+ */
+async function verifyGmailAccess(accessToken: string): Promise<string> {
+  if (!accessToken) throw new Error("Missing Google access token");
+  const emailAddress = await getProfileEmail(accessToken);
+  if (!emailAddress) throw new Error("Gmail rejected the access token");
+  return emailAddress;
 }
 
 Deno.serve(async (req) => {
@@ -60,7 +81,111 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body?.action || "status");
 
-    // ── 1. Build the consent URL ────────────────────────────────────────────
+    /** Persist (or replace) the grant for this user. */
+    const storeConnection = async (tokens: {
+      refresh_token: string;
+      access_token: string;
+      expires_in?: number;
+      scope?: string;
+      email_address: string;
+    }) => {
+      const { error: upsertError } = await admin
+        .from("gmail_connections")
+        .upsert({
+          user_id: user.id,
+          email_address: tokens.email_address,
+          refresh_token: tokens.refresh_token,
+          access_token: tokens.access_token,
+          access_token_expires_at: new Date(
+            Date.now() + (tokens.expires_in ?? 3600) * 1000,
+          ).toISOString(),
+          scope: tokens.scope || GMAIL_SCOPE,
+          last_scan_status: "pending",
+          last_scan_message: "",
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "user_id" });
+      return upsertError;
+    };
+
+    // ── 1. Import the grant Supabase Auth obtained via Google ───────────────
+    // The frontend reads provider_token / provider_refresh_token from the
+    // redirect hash and posts them here. If the hash was already cleaned (or
+    // Google only returned the tokens to GoTrue), fall back to the identity
+    // GoTrue stored server-side.
+    if (action === "connect") {
+      let refreshToken = String(body?.providerRefreshToken || "").trim();
+      let accessToken = String(body?.providerToken || "").trim();
+
+      if (!refreshToken || !accessToken) {
+        const { data: userData } = await admin.auth.admin.getUserById(user.id);
+        const googleIdentity = userData?.user?.identities?.find(
+          (identity) => identity.provider === "google",
+        );
+        const identityData = (googleIdentity?.identity_data || {}) as Record<string, string>;
+        refreshToken = refreshToken || identityData.provider_refresh_token || "";
+        accessToken = accessToken || identityData.provider_token || "";
+      }
+
+      if (!refreshToken) {
+        return json({
+          error: "Google did not return a long-lived token",
+          code: "gmail_no_refresh_token",
+          detail:
+            "Google only issues a refresh token on a fresh consent. Disconnect the app at myaccount.google.com/permissions and connect again.",
+        }, 400);
+      }
+
+      // Verify the grant can actually read Gmail and learn which mailbox it is.
+      let emailAddress = "";
+      let scope = GMAIL_SCOPE;
+      let expiresIn = 3600;
+      try {
+        emailAddress = await verifyGmailAccess(accessToken);
+      } catch (err) {
+        console.warn("[gmail-oauth] Access token rejected, refreshing:", String(err));
+        const refreshed = await refreshAccessToken(refreshToken).catch((refreshErr) => {
+          console.error("[gmail-oauth] Refresh failed:", String(refreshErr));
+          return null;
+        });
+        if (!refreshed) {
+          return json({
+            error: "Google rejected the Gmail grant",
+            code: "gmail_token_invalid",
+            detail:
+              "The Google account may have revoked access. Disconnect and connect Gmail again.",
+          }, 400);
+        }
+        accessToken = refreshed.access_token;
+        scope = refreshed.scope || scope;
+        expiresIn = refreshed.expires_in ?? 3600;
+        emailAddress = await verifyGmailAccess(accessToken).catch(() => "");
+        if (!emailAddress) {
+          return json({
+            error: "Google rejected the Gmail grant",
+            code: "gmail_token_invalid",
+            detail:
+              "The Google account did not grant Gmail access. Disconnect and connect Gmail again, keeping the Gmail permission ticked.",
+          }, 400);
+        }
+      }
+
+      const upsertError = await storeConnection({
+        refresh_token: refreshToken,
+        access_token: accessToken,
+        expires_in: expiresIn,
+        scope,
+        email_address: emailAddress,
+      });
+      if (upsertError) {
+        console.error("[gmail-oauth] Failed to store connection:", upsertError.message);
+        return json({ error: "Could not save the Gmail connection" }, 500);
+      }
+
+      console.log(`[gmail-oauth] Connected ${emailAddress} for user ${user.id} (Supabase link)`);
+      return json({ success: true, email_address: emailAddress });
+    }
+
+    // ── 2. Build the consent URL for a dedicated OAuth client ───────────────
     if (action === "authorize") {
       const clientId = Deno.env.get("GOOGLE_CLIENT_ID");
       if (!clientId) {
@@ -91,7 +216,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    // ── 2. Exchange the code and store the grant ────────────────────────────
+    // ── 3. Exchange the code and store the grant ────────────────────────────
     if (action === "callback") {
       const code = String(body?.code || "");
       const redirectUri = String(body?.redirectUri || "");
@@ -111,20 +236,13 @@ Deno.serve(async (req) => {
 
       const emailAddress = await getProfileEmail(tokens.access_token).catch(() => "");
 
-      const { error: upsertError } = await admin
-        .from("gmail_connections")
-        .upsert({
-          user_id: user.id,
-          email_address: emailAddress,
-          refresh_token: tokens.refresh_token,
-          access_token: tokens.access_token,
-          access_token_expires_at: new Date(
-            Date.now() + (tokens.expires_in ?? 3600) * 1000,
-          ).toISOString(),
-          scope: tokens.scope || GMAIL_SCOPE,
-          last_scan_status: "pending",
-          updated_at: new Date().toISOString(),
-        }, { onConflict: "user_id" });
+      const upsertError = await storeConnection({
+        refresh_token: tokens.refresh_token,
+        access_token: tokens.access_token,
+        expires_in: tokens.expires_in,
+        scope: tokens.scope,
+        email_address: emailAddress,
+      });
 
       if (upsertError) {
         console.error("[gmail-oauth] Failed to store connection:", upsertError.message);
@@ -135,7 +253,7 @@ Deno.serve(async (req) => {
       return json({ success: true, email_address: emailAddress });
     }
 
-    // ── 3. Status for the settings UI ───────────────────────────────────────
+    // ── 4. Status for the settings UI ───────────────────────────────────────
     if (action === "status") {
       const { data } = await admin
         .from("gmail_connections")
@@ -148,7 +266,7 @@ Deno.serve(async (req) => {
       return json({ success: true, connected: !!data, connection: data ?? null });
     }
 
-    // ── 4. Disconnect ───────────────────────────────────────────────────────
+    // ── 5. Disconnect ───────────────────────────────────────────────────────
     if (action === "disconnect") {
       const { data } = await admin
         .from("gmail_connections")
