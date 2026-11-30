@@ -15,6 +15,8 @@ export interface RankableSearchJob {
   source_url?: string | null;
   source_platform?: string | null;
   relevance_score?: number | null;
+  /** Relevance to the user's search query; preferred over profile relevance. */
+  query_relevance_score?: number | null;
   posted_age_days?: number | null;
   stale?: boolean | null;
   salary_min?: number | null;
@@ -50,7 +52,12 @@ export function isLikelyListingJob(job: RankableSearchJob): boolean {
  * transparency, source quality and a direct-listing bonus.
  */
 export function computeSearchRank(job: RankableSearchJob): number {
-  let rank = Number.isFinite(Number(job.relevance_score)) ? Number(job.relevance_score) : 50;
+  const base = job.query_relevance_score != null && Number.isFinite(Number(job.query_relevance_score))
+    ? Number(job.query_relevance_score)
+    : Number.isFinite(Number(job.relevance_score))
+      ? Number(job.relevance_score)
+      : 50;
+  let rank = base;
   const age = job.posted_age_days;
   if (typeof age === "number" && Number.isFinite(age)) {
     if (age <= 7) rank += 12;

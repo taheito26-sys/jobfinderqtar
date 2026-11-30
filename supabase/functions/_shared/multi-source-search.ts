@@ -35,6 +35,7 @@ import { normalizeJobDates } from "./date-normalizer.ts";
 import { queryVariants } from "./job-synonyms.ts";
 import { buildSearchQueryPlan } from "./search-query.ts";
 import { isLikelyListingJob, rankSearchJobs } from "./search-ranking.ts";
+import { scoreJobSearchRelevance } from "./search-relevance.ts";
 
 export type JobSource = "linkedin" | "indeed" | "bayt" | "gulftalent" | "naukrigulf" | "qatarliving" | "tanqeeb";
 
@@ -426,12 +427,26 @@ export async function searchAllSources(
 
   // Final quality/freshness rank + dedupe + slice. Ranking before dedupe lets
   // the better copy of a duplicate win (fresh direct listing over stale copy).
-  const rankedJobs = rankSearchJobs(allJobs);
+  // First require a real query match: external boards sometimes return loosely
+  // related roles (e.g. "Personal Assistant" for "personal trainer").
+  const queryScoredJobs = allJobs
+    .map((job) => {
+      let bestScore = 0;
+      for (const variant of externalVariants) {
+        const relevance = scoreJobSearchRelevance(job, variant);
+        if (relevance.matched && relevance.score > bestScore) bestScore = relevance.score;
+      }
+      return { ...job, query_relevance_score: bestScore };
+    })
+    .filter((job) => job.query_relevance_score > 0);
+  console.log(`[MultiSource] Query-relevant jobs: ${queryScoredJobs.length}/${allJobs.length}`);
+
+  const rankedJobs = rankSearchJobs(queryScoredJobs);
   const deduped = deduplicate(rankedJobs);
   const finalJobs = deduped.slice(0, limit);
 
   console.log(
-    `[MultiSource] After dedup: ${finalJobs.length} jobs (from ${allJobs.length} raw, profile_applied=${profileApplied})`
+    `[MultiSource] After dedup: ${finalJobs.length} jobs (from ${allJobs.length} raw, ${queryScoredJobs.length} query-relevant, profile_applied=${profileApplied})`
   );
 
   return {

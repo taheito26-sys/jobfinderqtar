@@ -80,6 +80,12 @@ describe('search quality ranking', () => {
     expect(fresh).toBeGreaterThan(old);
   });
 
+  it('prefers query relevance over profile relevance', () => {
+    const queryMatch = computeSearchRank({ query_relevance_score: 90, relevance_score: 10 });
+    const profileOnly = computeSearchRank({ query_relevance_score: 20, relevance_score: 100 });
+    expect(queryMatch).toBeGreaterThan(profileOnly);
+  });
+
   it('filters listings and sorts best-first', () => {
     const ranked = rankSearchJobs([
       { title: 'Personal Trainer', relevance_score: 60, posted_age_days: 45 },
