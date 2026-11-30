@@ -25,12 +25,16 @@ serve(async (req) => {
     // Get user's AI preferences
     const { data: prefs } = await supabase
       .from("user_preferences").select("key, value")
-      .eq("user_id", user.id).in("key", ["ai_provider", "ai_api_key"]);
+      .eq("user_id", user.id)
+      .in("key", ["ai_provider", "ai_api_key", "ai_key_anthropic", "ai_model_primary", "ai_key_anthropic_workspace"]);
 
     const prefMap: Record<string, string> = {};
     (prefs || []).forEach((p: any) => { prefMap[p.key] = p.value; });
     const provider = prefMap["ai_provider"] || "openai";
+    // The primary key is the one Settings writes to ai_api_key; ai_key_anthropic
+    // is only the previous/spare Claude key (see ai-pipeline.ts).
     const userKey = prefMap["ai_api_key"] || "";
+    const workspaceId = prefMap["ai_key_anthropic_workspace"] || "";
 
     let url: string;
     let model: string;
@@ -41,8 +45,9 @@ serve(async (req) => {
       case "anthropic": {
         if (!userKey) throw new Error("Anthropic API key not configured. Add your key above.");
         url = "https://api.anthropic.com/v1/messages";
-        model = "claude-sonnet-4-20250514";
+        model = prefMap["ai_model_primary"] || "claude-sonnet-5-5";
         headers = { "x-api-key": userKey, "anthropic-version": "2023-06-01", "Content-Type": "application/json" };
+        if (workspaceId) headers["anthropic-workspace-id"] = workspaceId;
         body = JSON.stringify({
           model,
           max_tokens: 50,
@@ -79,7 +84,21 @@ serve(async (req) => {
     }
 
     const startTime = Date.now();
-    const response = await fetch(url, { method: "POST", headers, body });
+    let response = await fetch(url, { method: "POST", headers, body });
+    let usedSpareKey = false;
+
+    // A Claude key that belongs to a workspace cannot be used without its
+    // workspace id. Fall back to the spare key so the test still tells the
+    // user whether Claude works at all, and say which key answered.
+    if (!response.ok && provider === "anthropic") {
+      const errPreview = await response.clone().text();
+      const spare = prefMap["ai_key_anthropic"] || "";
+      if (response.status === 400 && /workspace/i.test(errPreview) && spare && spare !== userKey) {
+        headers = { "x-api-key": spare, "anthropic-version": "2023-06-01", "Content-Type": "application/json" };
+        response = await fetch(url, { method: "POST", headers, body });
+        usedSpareKey = response.ok;
+      }
+    }
     const latency = Date.now() - startTime;
 
     if (!response.ok) {
@@ -114,7 +133,19 @@ serve(async (req) => {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      throw new Error(`API returned ${response.status}. Check your key and account status.`);
+      // Anthropic returns 400 with an explanation for a retired model or a key
+      // that needs its workspace id; pass that through instead of guessing.
+      let detail = "";
+      try {
+        detail = JSON.parse(errText)?.error?.message || "";
+      } catch {
+        detail = "";
+      }
+      throw new Error(
+        detail
+          ? `${provider} returned ${response.status}: ${detail}`
+          : `API returned ${response.status}. Check your key and account status.`
+      );
     }
 
     const result = await response.json();
@@ -131,7 +162,10 @@ serve(async (req) => {
       success: true,
       provider,
       model,
-      message: `Connection successful (${latency}ms)`,
+      key_used: usedSpareKey ? "spare" : "primary",
+      message: usedSpareKey
+        ? `Connection successful (${latency}ms), but your current Claude key was rejected because it needs a workspace ID. Tested with your previous Claude key instead.`
+        : `Connection successful (${latency}ms)`,
       latency_ms: latency,
       reply: replyText.trim(),
     }), {

@@ -32,10 +32,11 @@ const MODEL_OPTIONS: Record<string, { label: string; value: string }[]> = {
     { label: 'Gemini 1.5 Pro', value: 'gemini-1.5-pro' },
   ],
   anthropic: [
-    { label: 'Claude Sonnet 4 (Default)', value: 'claude-sonnet-4-20250514' },
-    { label: 'Claude Opus 4', value: 'claude-opus-4-20250514' },
-    { label: 'Claude Haiku 3.5', value: 'claude-3-5-haiku-20241022' },
-    { label: 'Claude Sonnet 3.5 v2', value: 'claude-3-5-sonnet-20241022' },
+    { label: 'Claude Sonnet 5.5 (Default)', value: 'claude-sonnet-5-5' },
+    { label: 'Claude Opus 5.5', value: 'claude-opus-5-5' },
+    { label: 'Claude Haiku 5.5', value: 'claude-haiku-5-5' },
+    { label: 'Claude Sonnet 5', value: 'claude-sonnet-5' },
+    { label: 'Claude Opus 4.8', value: 'claude-opus-4-8' },
   ],
 };
 
@@ -208,6 +209,21 @@ const SettingsPage = () => {
                 {currentProvider === 'gemini' && 'Get your key at aistudio.google.com → API Keys'}
               </p>
             </div>
+
+            {currentProvider === 'anthropic' && (
+              <div className="space-y-2">
+                <Label>Workspace ID <span className="text-muted-foreground font-normal">(only for sk-ant-usr- keys)</span></Label>
+                <Input
+                  placeholder="wrkspc_..."
+                  value={prefs['ai_key_anthropic_workspace'] || ''}
+                  onChange={e => setPref('ai_key_anthropic_workspace', e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Claude keys that start with sk-ant-usr- are rejected unless the request names their workspace.
+                  Copy it from console.anthropic.com → Settings → Workspace. Leave empty for standard sk-ant-api03- keys.
+                </p>
+              </div>
+            )}
 
             <div className="space-y-2 pt-2 border-t border-border">
               <Label>Fallback provider</Label>

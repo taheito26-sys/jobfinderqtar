@@ -6,6 +6,10 @@ export interface ProviderConfig {
   apiKey: string;
   url: string;
   model: string;
+  /** Anthropic workspace keys (sk-ant-usr-…) require this header. */
+  workspaceId?: string;
+  /** Second Anthropic key to retry with when the primary key is workspace-scoped and the id is unknown. */
+  fallbackApiKey?: string;
 }
 
 export interface PipelineConfig {
@@ -17,7 +21,7 @@ export interface PipelineConfig {
 const DEFAULT_MODELS: Record<string, string> = {
   openai: "gpt-4o",
   gemini: "gemini-2.5-flash",
-  anthropic: "claude-sonnet-4-20250514",
+  anthropic: "claude-sonnet-5-5",
 };
 
 const PROVIDER_URLS: Record<string, string> = {
@@ -50,6 +54,7 @@ export async function getPipelineConfig(userId: string): Promise<PipelineConfig>
       "ai_fallback_provider",
       "ai_pipeline_enabled",
       "ai_key_openai", "ai_key_gemini", "ai_key_anthropic",
+      "ai_key_anthropic_workspace",
       "ai_model_primary", "ai_model_openai", "ai_model_gemini", "ai_model_anthropic",
     ]);
 
@@ -61,7 +66,15 @@ export async function getPipelineConfig(userId: string): Promise<PipelineConfig>
   const primaryName = SUPPORTED_PROVIDERS.has(rawPrimary) ? rawPrimary : "openai";
   const primaryKey = pm["ai_api_key"] || pm[`ai_key_${primaryName}`] || "";
   const primaryModel = pm["ai_model_primary"] || pm[`ai_model_${primaryName}`] || DEFAULT_MODELS[primaryName];
-  const primary = buildProvider(primaryName, primaryKey, primaryModel);
+  const primary = buildProvider(primaryName, primaryKey, primaryModel, pm["ai_key_anthropic_workspace"]);
+  // Settings stores the current key in ai_api_key but keeps the previous
+  // Anthropic key in ai_key_anthropic. If the current one is an sk-ant-usr-
+  // workspace key and the workspace id is not configured, the request would
+  // always fail with a 400 — retry with the known-good key instead.
+  if (primaryName === "anthropic" && !pm["ai_key_anthropic_workspace"]) {
+    const spare = pm["ai_key_anthropic"];
+    if (spare && spare !== primaryKey) primary.fallbackApiKey = spare;
+  }
 
   // Build fallback provider — must differ from primary and have a key
   const rawFallback = (pm["ai_fallback_provider"] || "").toLowerCase();
@@ -74,7 +87,7 @@ export async function getPipelineConfig(userId: string): Promise<PipelineConfig>
     || "";
   const fallbackModel = pm[`ai_model_${fallbackName}`] || DEFAULT_MODELS[fallbackName];
   const fallback = fallbackKey
-    ? buildProvider(fallbackName, fallbackKey, fallbackModel)
+    ? buildProvider(fallbackName, fallbackKey, fallbackModel, pm["ai_key_anthropic_workspace"])
     : null;
 
   const pipelineEnabled = pm["ai_pipeline_enabled"] === "true";
@@ -87,13 +100,14 @@ export async function getPipelineConfig(userId: string): Promise<PipelineConfig>
   };
 }
 
-function buildProvider(name: string, key: string, model?: string): ProviderConfig {
+function buildProvider(name: string, key: string, model?: string, workspaceId?: string): ProviderConfig {
   return {
     name: PROVIDER_NAMES[name] || name,
     provider: name,
     apiKey: key,
     url: PROVIDER_URLS[name] || PROVIDER_URLS.openai,
     model: model || DEFAULT_MODELS[name] || DEFAULT_MODELS.openai,
+    workspaceId: name === "anthropic" ? workspaceId : undefined,
   };
 }
 
@@ -157,20 +171,44 @@ async function callAnthropic(
     if (toolChoice) body.tool_choice = { type: "tool", name: toolChoice.function.name };
   }
 
-  const response = await fetch(config.url, {
-    method: "POST",
-    headers: { "x-api-key": config.apiKey, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  // Try the configured key first, then (only on a workspace-scope 400) the
+  // spare key kept in ai_key_anthropic.
+  const keys = [config.apiKey, config.fallbackApiKey].filter(Boolean) as string[];
+  let response: Response | null = null;
+  for (let i = 0; i < keys.length; i++) {
+    const headers: Record<string, string> = {
+      "x-api-key": keys[i],
+      "anthropic-version": "2023-06-01",
+      "Content-Type": "application/json",
+    };
+    // Keys created outside a workspace (sk-ant-usr-…) are rejected unless the
+    // request names the workspace they belong to.
+    if (config.workspaceId) headers["anthropic-workspace-id"] = config.workspaceId;
 
-  if (!response.ok) {
-    const err = await response.text();
+    response = await fetch(config.url, { method: "POST", headers, body: JSON.stringify(body) });
+    if (response.ok) {
+      if (i > 0) console.warn(`[Claude] Primary key rejected (workspace scope); used the spare ai_key_anthropic key.`);
+      break;
+    }
+    const err = await response.clone().text();
     console.error(`${config.name} (${config.model}) error:`, response.status, err);
-    if (response.status === 429) throw Object.assign(new Error("Rate limited"), { status: 429 });
-    if (response.status === 402) throw Object.assign(new Error("Credits exhausted"), { status: 402 });
-    throw new Error(`${config.name} error: ${response.status}`);
+    const workspaceIssue = response.status === 400 && /workspace/i.test(err);
+    if (!workspaceIssue || i === keys.length - 1) {
+      if (response.status === 429) throw Object.assign(new Error("Rate limited"), { status: 429 });
+      if (response.status === 402) throw Object.assign(new Error("Credits exhausted"), { status: 402 });
+      // Pass Anthropic's own explanation through: it distinguishes a retired
+      // model, a missing workspace id and an invalid key, which all return 400.
+      let detail = "";
+      try {
+        detail = JSON.parse(err)?.error?.message || "";
+      } catch {
+        detail = err.slice(0, 200);
+      }
+      throw new Error(`${config.name} error: ${response.status}${detail ? ` — ${detail}` : ""}`);
+    }
   }
 
+  if (!response) throw new Error(`${config.name} error: no response`);
   const data = await response.json();
   const toolUse = data.content?.find((c: any) => c.type === "tool_use");
   if (toolUse) return { tool_arguments: JSON.stringify(toolUse.input) };

@@ -19,23 +19,29 @@ async function getAIConfig(userId: string): Promise<AIConfig> {
   );
   const { data: prefs } = await supabaseAdmin
     .from("user_preferences").select("key, value")
-    .eq("user_id", userId).in("key", ["ai_provider", "ai_api_key"]);
+    .eq("user_id", userId)
+    .in("key", ["ai_provider", "ai_api_key", "ai_model_primary", "ai_key_anthropic_workspace"]);
 
   const prefMap: Record<string, string> = {};
   (prefs || []).forEach((p: any) => { prefMap[p.key] = p.value; });
   const provider = prefMap["ai_provider"] || "openai";
-  const userKey = prefMap["ai_api_key"] || "";
+  const userKey = prefMap[`ai_key_${provider}`] || prefMap["ai_api_key"] || "";
+  const modelPref = prefMap["ai_model_primary"];
+  const workspaceId = prefMap["ai_key_anthropic_workspace"] || "";
 
   switch (provider) {
     case "anthropic":
       if (!userKey) throw new Error("Anthropic API key not configured.");
-      return { provider, apiKey: userKey, url: "https://api.anthropic.com/v1/messages", model: "claude-sonnet-4-20250514" };
+      return {
+        provider, apiKey: userKey, url: "https://api.anthropic.com/v1/messages",
+        model: modelPref || "claude-sonnet-5-5", workspaceId,
+      };
     case "openai":
       if (!userKey) throw new Error("OpenAI API key not configured.");
-      return { provider, apiKey: userKey, url: "https://api.openai.com/v1/chat/completions", model: "gpt-4o" };
+      return { provider, apiKey: userKey, url: "https://api.openai.com/v1/chat/completions", model: modelPref || "gpt-4o", workspaceId: "" };
     case "gemini":
       if (!userKey) throw new Error("Google API key not configured.");
-      return { provider, apiKey: userKey, url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", model: "gemini-2.5-flash" };
+      return { provider, apiKey: userKey, url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", model: modelPref || "gemini-2.5-flash", workspaceId: "" };
     default:
       throw new Error(`Unsupported provider "${provider}". Configure OpenAI, Gemini, or Anthropic in Settings.`);
   }
@@ -299,7 +305,10 @@ RULES:
       };
       const response = await fetch(aiConfig.url, {
         method: "POST",
-        headers: { "x-api-key": aiConfig.apiKey, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
+        headers: {
+          "x-api-key": aiConfig.apiKey, "anthropic-version": "2023-06-01", "Content-Type": "application/json",
+          ...(aiConfig.workspaceId ? { "anthropic-workspace-id": aiConfig.workspaceId } : {}),
+        },
         body: JSON.stringify(body),
       });
       if (!response.ok) { const err = await response.text(); console.error("AI error:", err); throw new Error(`AI error: ${response.status}`); }
