@@ -21,12 +21,13 @@ serve(async (req) => {
     if (!authHeader) throw new Error("No authorization header");
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : authHeader;
+    const isServiceRole = Boolean(serviceRoleKey && bearerToken === serviceRoleKey);
     const body = await req.json();
 
     let supabase: ReturnType<typeof createClient>;
     let userId: string;
 
-    if (serviceRoleKey && bearerToken === serviceRoleKey) {
+    if (isServiceRole) {
       userId = body?.user_id;
       if (!userId) throw new Error("Missing user_id");
       supabase = createClient(
@@ -230,68 +231,87 @@ English meaning when comparing them with the candidate's English profile.`;
       years_experience: yearsExperience,
     };
 
+    const ruleBasedScore = () => {
+      const ruleExplanation = explainMatchWithRules(job as any, ruleProfile as any);
+      const ruleScores = scoresFromExplanation(ruleExplanation);
+      return {
+        explanation: ruleExplanation,
+        scores: {
+          ...ruleScores,
+          overall_score: ruleExplanation.overall,
+          match_reasons: ruleExplanation.reasons,
+          missing_requirements: ruleExplanation.gaps,
+          blockers: ruleExplanation.blockers,
+          recommendation: ruleExplanation.recommendation,
+          overall_summary: ruleExplanation.summary,
+          component_reasons: {},
+          legitimacy_tier: "unknown",
+          legitimacy_score: null,
+          legitimacy_reasons: [],
+          legitimacy_flags: [],
+        } as Record<string, any>,
+      };
+    };
+
     let scores: Record<string, any>;
     let explanation: MatchExplanation;
     let scoringMethod: "ai" | "rules";
     let providerChain: string[] = [];
-    try {
-      const pipelineResult = await runPipeline({
-        config: pipelineConfig,
-        systemPrompt: systemPromptWithArabic,
-        userPrompt: `CANDIDATE PROFILE:\n${profileSummary}\n\nJOB LISTING:\n${jobSummary}`,
-        tools,
-        toolChoice: { type: "function", function: { name: "score_job_match" } },
-        reviewInstruction: "Verify scoring accuracy. Check that overall_score matches the weighted average. Ensure match_reasons are factual. Verify blockers are real dealbreakers. Adjust any inflated or deflated scores.",
-      });
-      providerChain = pipelineResult.providerChain;
-      console.log(`[score-job] Pipeline chain: ${providerChain.join(" → ")}`);
-      scores = JSON.parse(pipelineResult.result.tool_arguments);
-      scoringMethod = "ai";
-      const aiReasons = scores.component_reasons || {};
-      explanation = buildExplanationFromScores(scores, {
-        method: "ai",
-        componentReasons: {
-          hard_requirements: aiReasons.hard_requirements_reason,
-          skill_overlap: aiReasons.skill_overlap_reason,
-          title_relevance: aiReasons.title_relevance_reason,
-          seniority_fit: aiReasons.seniority_fit_reason,
-          industry_fit: aiReasons.industry_fit_reason,
-          location_fit: aiReasons.location_fit_reason,
-          compensation_fit: aiReasons.compensation_fit_reason,
-          language_fit: aiReasons.language_fit_reason,
-          work_auth_fit: aiReasons.work_auth_fit_reason,
-        },
-        reasons: scores.match_reasons,
-        gaps: scores.missing_requirements,
-        blockers: scores.blockers,
-        summary: scores.overall_summary,
-        recommendation: scores.recommendation,
-      });
-      // Recompute the headline score from the same weighted components shown
-      // in the explanation so the number and the breakdown never disagree.
-      scores.overall_score = explanation.overall;
-    } catch (aiError: any) {
-      // No BYOK key, provider outage or malformed AI output: still return a
-      // useful, fully explained score instead of failing the request.
-      console.warn(`[score-job] AI scoring unavailable, using rule-based explanation: ${aiError?.message || aiError}`);
-      explanation = explainMatchWithRules(job as any, ruleProfile as any);
-      const ruleScores = scoresFromExplanation(explanation);
-      scores = {
-        ...ruleScores,
-        overall_score: explanation.overall,
-        match_reasons: explanation.reasons,
-        missing_requirements: explanation.gaps,
-        blockers: explanation.blockers,
-        recommendation: explanation.recommendation,
-        overall_summary: explanation.summary,
-        component_reasons: {},
-        legitimacy_tier: "unknown",
-        legitimacy_score: null,
-        legitimacy_reasons: [],
-        legitimacy_flags: [],
-      };
+    if (body?.force_rules === true && isServiceRole) {
+      // Bulk backfills opt into the deterministic scorer: it is fast, does not
+      // spend the user's AI credits, and produces the same explanation shape.
+      console.log("[score-job] force_rules=true; skipping AI pipeline");
+      const rule = ruleBasedScore();
+      scores = rule.scores;
+      explanation = rule.explanation;
       scoringMethod = "rules";
-      providerChain = [];
+    } else {
+      try {
+        const pipelineResult = await runPipeline({
+          config: pipelineConfig,
+          systemPrompt: systemPromptWithArabic,
+          userPrompt: `CANDIDATE PROFILE:\n${profileSummary}\n\nJOB LISTING:\n${jobSummary}`,
+          tools,
+          toolChoice: { type: "function", function: { name: "score_job_match" } },
+          reviewInstruction: "Verify scoring accuracy. Check that overall_score matches the weighted average. Ensure match_reasons are factual. Verify blockers are real dealbreakers. Adjust any inflated or deflated scores.",
+        });
+        providerChain = pipelineResult.providerChain;
+        console.log(`[score-job] Pipeline chain: ${providerChain.join(" → ")}`);
+        scores = JSON.parse(pipelineResult.result.tool_arguments);
+        scoringMethod = "ai";
+        const aiReasons = scores.component_reasons || {};
+        explanation = buildExplanationFromScores(scores, {
+          method: "ai",
+          componentReasons: {
+            hard_requirements: aiReasons.hard_requirements_reason,
+            skill_overlap: aiReasons.skill_overlap_reason,
+            title_relevance: aiReasons.title_relevance_reason,
+            seniority_fit: aiReasons.seniority_fit_reason,
+            industry_fit: aiReasons.industry_fit_reason,
+            location_fit: aiReasons.location_fit_reason,
+            compensation_fit: aiReasons.compensation_fit_reason,
+            language_fit: aiReasons.language_fit_reason,
+            work_auth_fit: aiReasons.work_auth_fit_reason,
+          },
+          reasons: scores.match_reasons,
+          gaps: scores.missing_requirements,
+          blockers: scores.blockers,
+          summary: scores.overall_summary,
+          recommendation: scores.recommendation,
+        });
+        // Recompute the headline score from the same weighted components shown
+        // in the explanation so the number and the breakdown never disagree.
+        scores.overall_score = explanation.overall;
+      } catch (aiError: any) {
+        // No BYOK key, provider outage or malformed AI output: still return a
+        // useful, fully explained score instead of failing the request.
+        console.warn(`[score-job] AI scoring unavailable, using rule-based explanation: ${aiError?.message || aiError}`);
+        const rule = ruleBasedScore();
+        scores = rule.scores;
+        explanation = rule.explanation;
+        scoringMethod = "rules";
+        providerChain = [];
+      }
     }
 
     // Semantic similarity — computed from stored embeddings only (embeddings are generated
