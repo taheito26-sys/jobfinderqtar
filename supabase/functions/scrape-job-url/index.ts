@@ -52,7 +52,7 @@ import { fetchLinkedInSearch } from '../_shared/linkedin-search.ts';
 import { normalizeLinkedInJob } from '../_shared/linkedin-normalize.ts';
 import { searchIndeedQatar } from '../_shared/indeed-search.ts';
 import { searchAllSources } from '../_shared/multi-source-search.ts';
-import { buildLinkedInSearchVariants, loadLinkedInProfileContext, scoreLinkedInJobAgainstProfile } from '../_shared/linkedin-profile-search.ts';
+import { buildLinkedInSearchVariants } from '../_shared/linkedin-profile-search.ts';
 
 function extractLinkedInJobId(url: string): string | null {
   return sharedExtractId(url);
