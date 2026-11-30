@@ -228,7 +228,7 @@ const GmailConnectionCard = () => {
           )}
         </CardTitle>
         <CardDescription>
-          Scan job-alert emails from NaukriGulf, LinkedIn, Bayt and GulfTalent and import
+          Scan job-alert emails from NaukriGulf, Indeed, LinkedIn, Bayt and GulfTalent and import
           the roles they list. Read-only access — nothing is sent, changed or deleted.
         </CardDescription>
       </CardHeader>
@@ -310,7 +310,7 @@ const GmailConnectionCard = () => {
             <p className="text-xs text-muted-foreground">
               Google asks for read-only Gmail access. The first scan starts automatically
               and reads up to 100 job alerts from the last three months, starting
-              with NaukriGulf.
+              with NaukriGulf and Indeed; later scans continue with the older alerts.
             </p>
           </>
         )}

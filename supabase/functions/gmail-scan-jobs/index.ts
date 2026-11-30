@@ -38,9 +38,19 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-/** Dedupe key for a link, ignoring query strings and tracking params. */
+/**
+ * Dedupe key for a link, ignoring query strings and tracking params.
+ * Indeed keeps the job identity in ?jk=, so that one parameter is preserved.
+ */
 function urlKey(url: string | undefined): string {
-  return (url || "").split("?")[0].trim().toLowerCase();
+  const raw = (url || "").trim();
+  try {
+    const parsed = new URL(raw);
+    const jk = parsed.searchParams.get("jk");
+    return `${parsed.origin}${parsed.pathname}${jk ? `?jk=${jk}` : ""}`.toLowerCase();
+  } catch {
+    return raw.split("?")[0].toLowerCase();
+  }
 }
 
 /** Fallback identity for digests that carry no link. */

@@ -350,6 +350,76 @@ export function parseLinkedInAlert(text: string, html = ""): ParsedEmailJob[] {
  */
 const GULF_COUNTRY = /\b(qatar|united arab emirates|uae|saudi arabia|kuwait|bahrain|oman|egypt|jordan|lebanon)\b/i;
 
+/** Cities that appear on Indeed's "Company - City" line without a country. */
+const GULF_CITY = /\b(doha|lusail|al wakrah|al khor|al rayyan|dubai|abu dhabi|sharjah|riyadh|jeddah|dammam|kuwait city|manama|cairo|amman|beirut|muscat)\b/i;
+
+/**
+ * Indeed digests ("4 new infrastructure architect jobs") render each role as
+ * three consecutive lines:
+ *   Senior Solution Architect
+ *   Cognizant - Doha
+ *   [salary] [Easily apply] description… date
+ *   https://qa.indeed.com/rc/clk/dl?jk=<id>…
+ * The text part always carries the links, so the HTML is only a fallback.
+ */
+export function parseIndeedAlert(text: string, html = ""): ParsedEmailJob[] {
+  const lines = String(text || "").split(/\r?\n/).map(cleanLine);
+  const jobs: ParsedEmailJob[] = [];
+  const seen = new Set<string>();
+  const isUrl = (line: string) => /^https?:\/\/\S+/i.test(line);
+  for (let i = 1; i < lines.length; i++) {
+    const match = lines[i].match(/^(.{2,80}?)\s+-\s+(.{2,80})$/);
+    if (!match) continue;
+    const company = match[1].trim();
+    const location = match[2].trim();
+    if (!GULF_COUNTRY.test(location) && !GULF_CITY.test(location)) continue;
+    // The title is the closest preceding line that is neither chrome nor a link.
+    let title = "";
+    for (let j = i - 1; j >= 0; j--) {
+      const candidate = lines[j];
+      if (!candidate || isNoise(candidate) || isUrl(candidate)) continue;
+      if (/^(jobs? \d|see matching|indeed job alert|new .* jobs)/i.test(candidate)) continue;
+      title = candidate;
+      break;
+    }
+    if (!title || isUrl(title) || title.length < 2) continue;
+    const key = `${title.toLowerCase()}|${company.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // The role's own tracking link is the first URL after the company line.
+    const rawLink = lines.slice(i + 1).find(isUrl) || "";
+    jobs.push({
+      title,
+      company,
+      ...parseLocation(location),
+      experience: "",
+      apply_url: canonicalIndeedUrl(rawLink),
+      posted_hint: "",
+      source_platform: "indeed",
+    });
+  }
+  return jobs;
+}
+
+/** Indeed click-tracking URL -> stable viewjob URL (the tracking id is jk). */
+export function canonicalIndeedUrl(rawUrl: string): string {
+  const cleaned = stripAuthTokens(rawUrl);
+  if (!cleaned) return "";
+  try {
+    const url = new URL(cleaned);
+    if (!/indeed\./i.test(url.hostname)) return cleaned;
+    const jk = url.searchParams.get("jk");
+    if (jk && /^[0-9a-z]{8,}$/i.test(jk)) {
+      return `https://${url.hostname.replace(/^[a-z]{2}\./i, "")}/viewjob?jk=${jk}`;
+    }
+    // Sponsored "pagead/clk" hops carry no job key; without one the link is
+    // useless to the user, so it is stored as empty rather than as a dead URL.
+    return "";
+  } catch {
+    return "";
+  }
+}
+
 export function parseGulfBoardAlert(
   text: string,
   html = "",
@@ -439,6 +509,7 @@ export function detectDigestType(from: string, subject = ""): string {
   if (/linkedin/.test(haystack)) return "linkedin";
   if (/bayt/.test(haystack)) return "bayt";
   if (/gulftalent/.test(haystack)) return "gulftalent";
+  if (/indeed/.test(haystack)) return "indeed";
   return "generic";
 }
 
@@ -467,6 +538,9 @@ export function parseJobEmail(input: {
     case "bayt":
     case "gulftalent":
       jobs = parseGulfBoardAlert(text, html, type);
+      break;
+    case "indeed":
+      jobs = parseIndeedAlert(text, html);
       break;
     default:
       jobs = parseGenericJobEmail(text, html);

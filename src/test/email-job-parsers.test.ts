@@ -5,7 +5,9 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  canonicalIndeedUrl,
   detectDigestType,
+  parseIndeedAlert,
   parseGenericJobEmail,
   parseGulfBoardAlert,
   parseJobEmail,
@@ -244,7 +246,69 @@ describe('detectDigestType', () => {
     expect(detectDigestType('jobs-noreply@linkedin.com')).toBe('linkedin');
     expect(detectDigestType('alerts@bayt.com')).toBe('bayt');
     expect(detectDigestType('no-reply@gulftalent.com')).toBe('gulftalent');
+    expect(detectDigestType('Indeed <donotreply@jobalert.indeed.com>')).toBe('indeed');
     expect(detectDigestType('careers@somecompany.com')).toBe('generic');
+  });
+});
+
+describe('parseIndeedAlert', () => {
+  const text = [
+    'Indeed Job Alert',
+    '2 new infrastructure architect jobs',
+    'Jobs 1-2 of 2 new jobs',
+    'See matching results on Indeed: https://qa.indeed.com/jobs?q=infrastructure+architect',
+    'Senior Solution Architect',
+    'Cognizant - Doha',
+    'We are looking for an experienced Solution Architect.',
+    'Just posted',
+    'https://qa.indeed.com/rc/clk/dl?jk=390aa08c14099f9a&from=ja',
+    'Cloud Specialist',
+    'CVing ME for Santa Fe Associates International - Doha',
+    'QAR 20,600 - QAR 20,759 a month',
+    'https://qa.indeed.com/pagead/clk/dl?mo=r&ad=xyz',
+  ].join('\n');
+  const jobs = parseIndeedAlert(text);
+
+  it('reads the title / "Company - City" / link triples', () => {
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]).toMatchObject({
+      title: 'Senior Solution Architect',
+      company: 'Cognizant',
+      location: 'Doha',
+      is_qatar: true,
+      source_platform: 'indeed',
+    });
+    expect(jobs[1].company).toBe('CVing ME for Santa Fe Associates International');
+  });
+
+  it('turns tracking links into stable viewjob URLs', () => {
+    expect(jobs[0].apply_url).toBe('https://indeed.com/viewjob?jk=390aa08c14099f9a');
+    // Sponsored links carry no job key, so no dead URL is stored.
+    expect(jobs[1].apply_url).toBe('');
+  });
+
+  it('does not treat the digest header as a job', () => {
+    for (const job of jobs) {
+      expect(job.title).not.toMatch(/indeed job alert/i);
+      expect(job.title).not.toMatch(/^see matching/i);
+    }
+  });
+});
+
+describe('canonicalIndeedUrl', () => {
+  it('keeps the jk job key', () => {
+    expect(canonicalIndeedUrl('https://qa.indeed.com/rc/clk/dl?jk=390aa08c14099f9a&from=ja')).toBe(
+      'https://indeed.com/viewjob?jk=390aa08c14099f9a',
+    );
+  });
+
+  it('rejects non-Indeed and keyless links', () => {
+    // Non-Indeed links pass through cleaned, they are not rewritten.
+    expect(canonicalIndeedUrl('https://example.com/job?jk=12345678')).toBe(
+      'https://example.com/job?jk=12345678',
+    );
+    expect(canonicalIndeedUrl('https://qa.indeed.com/pagead/clk/dl?mo=r')).toBe('');
+    expect(canonicalIndeedUrl('')).toBe('');
   });
 });
 

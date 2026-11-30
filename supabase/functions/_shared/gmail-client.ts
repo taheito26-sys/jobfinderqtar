@@ -291,6 +291,7 @@ export async function getProfileEmail(accessToken: string): Promise<string> {
 export function buildJobAlertQuery(days = 14): string {
   const senders = [
     "naukrigulf.com",
+    "indeed.com",
     "linkedin.com",
     "bayt.com",
     "gulftalent.com",
