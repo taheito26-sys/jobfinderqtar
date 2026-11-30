@@ -149,7 +149,8 @@ async function withTimeout<T>(
  */
 function buildExternalVariants(
   keywords: string,
-  profile?: LinkedInProfileContext | null
+  profile?: LinkedInProfileContext | null,
+  location?: string
 ): string[] {
   // Query-first expansion: a specific search should not be hijacked by every
   // title in a long profile. Profile titles are only added when they are
@@ -157,6 +158,7 @@ function buildExternalVariants(
   const plan = buildSearchQueryPlan(keywords, {
     profileTitles: profile?.desiredTitles,
     limit: EXTERNAL_VARIANT_LIMIT,
+    location,
   });
   return plan.variants.length > 0 ? plan.variants : queryVariants(keywords);
 }
@@ -350,7 +352,7 @@ export async function searchAllSources(
   };
 
   const profileApplied = !!profile;
-  const externalVariants = buildExternalVariants(keywords, profile);
+  const externalVariants = buildExternalVariants(keywords, profile, location);
   console.log(
     `[MultiSource] Searching "${keywords}" | location="${location}" | profile=${profileApplied} | sources=${JSON.stringify(sources)}`
   );

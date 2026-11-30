@@ -64,25 +64,36 @@ export function parseSearchQuery(raw: string): ParsedSearchQuery {
   return { tokens, phrases, excluded };
 }
 
-/** Bounded Levenshtein distance; returns maxDistance + 1 when clearly apart. */
+/** Bounded edit distance (adjacent transpositions count as one); returns maxDistance + 1 when clearly apart. */
 export function editDistance(left: string, right: string, maxDistance = 2): number {
   if (left === right) return 0;
   if (Math.abs(left.length - right.length) > maxDistance) return maxDistance + 1;
   let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  let beforePrevious: number[] | null = null;
   for (let i = 1; i <= left.length; i += 1) {
     const current = [i];
     let rowMinimum = i;
     for (let j = 1; j <= right.length; j += 1) {
       const cost = left[i - 1] === right[j - 1] ? 0 : 1;
-      const value = Math.min(
+      let value = Math.min(
         current[j - 1] + 1,
         previous[j] + 1,
         previous[j - 1] + cost,
       );
+      if (
+        beforePrevious
+        && i > 1
+        && j > 1
+        && left[i - 1] === right[j - 2]
+        && left[i - 2] === right[j - 1]
+      ) {
+        value = Math.min(value, beforePrevious[j - 2] + 1);
+      }
       current.push(value);
       rowMinimum = Math.min(rowMinimum, value);
     }
     if (rowMinimum > maxDistance) return maxDistance + 1;
+    beforePrevious = previous;
     previous = current;
   }
   return previous[right.length];

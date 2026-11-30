@@ -72,6 +72,7 @@ Deno.serve(async (req) => {
     const queryPlan = buildSearchQueryPlan(query, {
       profileTitles: profileContext?.desiredTitles,
       limit: 6,
+      location,
     });
     const searchKeywords = queryPlan.core || String(query).trim();
 

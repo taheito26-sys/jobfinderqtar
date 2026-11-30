@@ -9,9 +9,20 @@
  * Dependency-free so it can run in Supabase edge functions and in Vite tests.
  */
 import { normalizeMultilingualText, queryVariants, titlesRelated } from "./job-synonyms.ts";
+import { editDistance } from "./search-relevance.ts";
 
 const LOCATION_PATTERN =
   "qatar|doha|al wakrah|al khor|lusail|mesaieed|dukhan|al rayyan|umm salal|al daayen|gcc|gulf";
+
+const GENERIC_QUERY_WORDS = new Set([
+  "job", "jobs", "vacancy", "vacancies", "opening", "openings", "career", "careers",
+  "hiring", "recruitment", "in", "at", "for", "qatar", "doha", "wakrah", "khor",
+  "lusail", "mesaieed", "dukhan", "rayyan", "salal", "daayen", "gcc", "gulf",
+]);
+
+const SENIORITY_QUALIFIERS = new Set([
+  "senior", "junior", "lead", "principal", "head", "chief", "staff", "associate", "sr", "jr",
+]);
 
 const RELATED_ROLE_GROUPS: Array<{ pattern: RegExp; titles: string[] }> = [
   {
@@ -84,6 +95,58 @@ export interface SearchQueryPlan {
   cleaned: boolean;
 }
 
+const ROLE_VOCABULARY = new Set<string>([
+  "engineer", "developer", "manager", "accountant", "receptionist", "administrator",
+  "technician", "specialist", "consultant", "coordinator", "supervisor", "director",
+  "analyst", "designer", "architect", "nurse", "driver", "teacher", "trainer",
+  "secretary", "clerk", "chef", "waiter", "security", "sales", "marketing", "finance",
+  "accounting", "recruiter", "programmer", "electrician", "mechanic", "plumber",
+  "carpenter", "welder", "painter", "cleaner", "housekeeper", "nanny", "barista",
+  "cashier", "pharmacist", "doctor", "dentist", "therapist", "physiotherapist",
+  "radiographer", "technologist",
+  ...RELATED_ROLE_GROUPS.flatMap((group) => group.titles.flatMap((title) => title.split(" "))),
+].filter((word) => word.length >= 4));
+
+/** Correct a single-character typo in a known job-title word (e.g. accountent). */
+export function correctRoleTypos(query: string): string {
+  const raw = String(query || "").trim();
+  if (!raw) return "";
+  const tokens = normalizeMultilingualText(raw).split(" ").filter(Boolean);
+  let changed = false;
+  const corrected = tokens.map((token) => {
+    if (token.length < 5 || ROLE_VOCABULARY.has(token)) return token;
+    let best: string | null = null;
+    let bestDistance = 2;
+    for (const candidate of ROLE_VOCABULARY) {
+      if (Math.abs(candidate.length - token.length) > 1) continue;
+      const distance = editDistance(token, candidate, 1);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = candidate;
+      } else if (distance === bestDistance && best && candidate !== best) {
+        // Ambiguous correction: leave the original token untouched.
+        best = null;
+      }
+    }
+    if (best && bestDistance === 1) {
+      changed = true;
+      return best;
+    }
+    return token;
+  });
+  return changed ? corrected.join(" ") : raw;
+}
+
+function extractLocationQuery(raw: string): string {
+  const match = String(raw || "").match(new RegExp(`\\b(${LOCATION_PATTERN})\\b`, "i"));
+  return match ? match[1] : "";
+}
+
+function isGenericBrowseQuery(raw: string): boolean {
+  const tokens = normalizeMultilingualText(raw).split(" ").filter(Boolean);
+  return tokens.length > 0 && tokens.every((token) => GENERIC_QUERY_WORDS.has(token));
+}
+
 /** Remove location suffixes and board noise that dilute keyword search. */
 export function cleanSearchQuery(raw: string): string {
   let query = String(raw || "").replace(/\s+/g, " ").trim();
@@ -99,9 +162,18 @@ export function cleanSearchQuery(raw: string): string {
 export function expandRelatedTitles(query: string, limit = 6): string[] {
   const normalized = normalizeMultilingualText(query);
   if (!normalized) return [];
+  const roleTokens = normalized
+    .split(" ")
+    .filter((token) => token.length >= 2 && /^[a-z0-9]+$/i.test(token) && !SENIORITY_QUALIFIERS.has(token));
+  if (roleTokens.length === 0) return [];
+  const rolePhrase = roleTokens.join(" ");
   const related = new Set<string>();
   for (const group of RELATED_ROLE_GROUPS) {
-    if (!group.pattern.test(normalized)) continue;
+    if (!group.pattern.test(rolePhrase)) continue;
+    const titleTokens = new Set(group.titles.flatMap((title) => title.split(" ")));
+    // Do not widen a query that contains a qualifier outside the role family
+    // (e.g. "QNB sales" must stay a QNB search, not become generic sales).
+    if (!roleTokens.every((token) => titleTokens.has(token))) continue;
     for (const title of group.titles) related.add(title);
   }
   return [...related].slice(0, limit);
@@ -115,10 +187,13 @@ export function expandRelatedTitles(query: string, limit = 6): string[] {
  */
 export function buildSearchQueryPlan(
   raw: string,
-  options: { profileTitles?: string[]; limit?: number } = {},
+  options: { profileTitles?: string[]; limit?: number; location?: string } = {},
 ): SearchQueryPlan {
   const rawTrimmed = String(raw || "").replace(/\s+/g, " ").trim();
-  const core = cleanSearchQuery(rawTrimmed) || rawTrimmed;
+  const cleanedQuery = cleanSearchQuery(rawTrimmed);
+  const browse = !cleanedQuery && isGenericBrowseQuery(rawTrimmed);
+  const fallbackLocation = extractLocationQuery(rawTrimmed) || String(options.location || "").trim() || "Qatar";
+  const core = correctRoleTypos(cleanedQuery || (browse ? fallbackLocation : rawTrimmed)) || rawTrimmed;
   const baseVariants = queryVariants(core);
   const related = expandRelatedTitles(core);
   const candidates = new Map<string, { value: string; score: number }>();
@@ -137,6 +212,10 @@ export function buildSearchQueryPlan(
   baseVariants.forEach((variant, index) => {
     add(variant, variant === core ? 100 : 90 - index);
   });
+  // The boards title HR roles both ways; "HR" alone must also reach
+  // "Human Resources Manager" listings that never contain the acronym.
+  const expandedAcronym = core.replace(/\bhr\b/i, "human resources").toLowerCase();
+  if (expandedAcronym !== core) add(expandedAcronym, 95);
   related.forEach((title, index) => add(title, 80 - index));
 
   for (const title of options.profileTitles ?? []) {

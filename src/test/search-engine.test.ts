@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSearchQueryPlan,
   cleanSearchQuery,
+  correctRoleTypos,
   expandRelatedTitles,
 } from '../../supabase/functions/_shared/search-query.ts';
 import {
@@ -29,6 +30,30 @@ describe('search query understanding', () => {
     const related = expandRelatedTitles('personal trainer');
     expect(related).toContain('fitness instructor');
     expect(related).toContain('fitness coach');
+    expect(expandRelatedTitles('مدرب شخصي')).toContain('fitness instructor');
+  });
+
+  it('does not widen a company-qualified query', () => {
+    expect(expandRelatedTitles('QNB sales')).toEqual([]);
+    const plan = buildSearchQueryPlan('QNB sales', { limit: 6 });
+    expect(plan.core).toBe('QNB sales');
+    expect(plan.variants).toEqual(['QNB sales']);
+  });
+
+  it('turns a generic browse query into a location search', () => {
+    const plan = buildSearchQueryPlan('jobs in Qatar', { location: 'Qatar', limit: 6 });
+    expect(plan.core).toBe('Qatar');
+    expect(plan.cleaned).toBe(true);
+    expect(buildSearchQueryPlan('jobs in Doha', { location: 'Qatar' }).core).toBe('Doha');
+  });
+
+  it('corrects a one-letter typo in a known job title', () => {
+    expect(correctRoleTypos('accountent')).toBe('accountant');
+    expect(correctRoleTypos('nures')).toBe('nurse');
+    expect(correctRoleTypos('QNB sales')).toBe('QNB sales');
+    const plan = buildSearchQueryPlan('accountent', { limit: 6 });
+    expect(plan.core).toBe('accountant');
+    expect(plan.related).toContain('financial accountant');
   });
 
   it('keeps the cleaned query first and caps the variant list', () => {
@@ -54,6 +79,11 @@ describe('search query understanding', () => {
     expect(plan.core).toBe('مهندس مدني');
     expect(plan.variants).toContain('مهندس مدني');
     expect(plan.variants).toContain('civil engineer');
+  });
+
+  it('expands the HR acronym into human-resources variants', () => {
+    expect(buildSearchQueryPlan('HR', { limit: 3 }).variants).toContain('human resources');
+    expect(buildSearchQueryPlan('HR Manager', { limit: 3 }).variants).toContain('human resources manager');
   });
 
   it('expands LinkedIn seeds with related titles', () => {
