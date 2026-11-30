@@ -28,6 +28,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import {
   GMAIL_SCOPE,
   exchangeCodeForTokens,
+  getProfile,
   getProfileEmail,
   refreshAccessToken,
 } from "../_shared/gmail-client.ts";
@@ -44,16 +45,43 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+/** Verification failure carrying Google's machine-readable reason. */
+class GmailAccessError extends Error {
+  constructor(public reason: string, message: string) {
+    super(message);
+  }
+}
+
 /**
  * Prove the token can actually read Gmail (users.getProfile needs a Gmail
- * scope) and learn the mailbox address. getProfileEmail() returns "" instead
- * of throwing, so an empty address is treated as a failed verification.
+ * scope) and learn the mailbox address.
+ *
+ * Google distinguishes "the API is not enabled for this Cloud project"
+ * (accessNotConfigured) from "the grant is bad" (401) — surface the reason so
+ * the UI can tell the operator to enable the Gmail API instead of re-consenting.
  */
 async function verifyGmailAccess(accessToken: string): Promise<string> {
-  if (!accessToken) throw new Error("Missing Google access token");
-  const emailAddress = await getProfileEmail(accessToken);
-  if (!emailAddress) throw new Error("Gmail rejected the access token");
-  return emailAddress;
+  if (!accessToken) throw new GmailAccessError("missing_token", "Missing Google access token");
+  const profile = await getProfile(accessToken);
+  if (profile.ok && profile.emailAddress) return profile.emailAddress;
+  throw new GmailAccessError(
+    profile.reason || "profile_empty",
+    profile.message || "Gmail profile returned no address",
+  );
+}
+
+/** Turn a verification failure into the JSON the card shows. */
+function gmailAccessFailure(err: unknown): Response | null {
+  const reason = err instanceof GmailAccessError ? err.reason : "";
+  if (reason === "accessNotConfigured" || reason === "SERVICE_DISABLED") {
+    return json({
+      error: "The Gmail API is switched off for this Google Cloud project",
+      code: "gmail_api_disabled",
+      detail:
+        "Enable Gmail API at https://console.cloud.google.com/apis/library/gmail.googleapis.com for the project that owns the OAuth client, then connect again.",
+    }, 400);
+  }
+  return null;
 }
 
 Deno.serve(async (req) => {
@@ -142,6 +170,8 @@ Deno.serve(async (req) => {
       try {
         emailAddress = await verifyGmailAccess(accessToken);
       } catch (err) {
+        const disabled = gmailAccessFailure(err);
+        if (disabled) return disabled;
         console.warn("[gmail-oauth] Access token rejected, refreshing:", String(err));
         const refreshed = await refreshAccessToken(refreshToken).catch((refreshErr) => {
           console.error("[gmail-oauth] Refresh failed:", String(refreshErr));
@@ -158,7 +188,13 @@ Deno.serve(async (req) => {
         accessToken = refreshed.access_token;
         scope = refreshed.scope || scope;
         expiresIn = refreshed.expires_in ?? 3600;
-        emailAddress = await verifyGmailAccess(accessToken).catch(() => "");
+        try {
+          emailAddress = await verifyGmailAccess(accessToken);
+        } catch (refreshErr) {
+          const stillDisabled = gmailAccessFailure(refreshErr);
+          if (stillDisabled) return stillDisabled;
+          emailAddress = "";
+        }
         if (!emailAddress) {
           return json({
             error: "Google rejected the Gmail grant",

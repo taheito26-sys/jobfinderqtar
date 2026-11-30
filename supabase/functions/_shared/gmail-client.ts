@@ -175,24 +175,40 @@ function headerValue(headers: Array<{ name: string; value: string }> | undefined
   return match?.value || "";
 }
 
-/** List message IDs matching a Gmail search query. */
+/**
+ * List message IDs matching a Gmail search query, newest first.
+ * Pages through Gmail's 100-per-page limit until maxResults is reached, so a
+ * mailbox with 200 NaukriGulf alerts can be walked to the oldest one.
+ */
 export async function listMessageIds(
   accessToken: string,
   query: string,
   maxResults = 25,
 ): Promise<string[]> {
-  const url = `${GMAIL_API}/messages?q=${encodeURIComponent(query)}&maxResults=${maxResults}`;
-  const resp = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const ids: string[] = [];
+  let pageToken = "";
+  while (ids.length < maxResults) {
+    const pageSize = Math.min(100, maxResults - ids.length);
+    const url = new URL(`${GMAIL_API}/messages`);
+    url.searchParams.set("q", query);
+    url.searchParams.set("maxResults", String(pageSize));
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
 
-  if (!resp.ok) {
-    const detail = await resp.text();
-    throw new Error(`Gmail list failed (${resp.status}): ${detail.slice(0, 200)}`);
+    const resp = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    if (!resp.ok) {
+      const detail = await resp.text();
+      throw new Error(`Gmail list failed (${resp.status}): ${detail.slice(0, 200)}`);
+    }
+
+    const payload = await resp.json();
+    for (const message of payload?.messages || []) ids.push(message.id);
+    pageToken = payload?.nextPageToken || "";
+    if (!pageToken) break;
   }
-
-  const payload = await resp.json();
-  return (payload?.messages || []).map((m: { id: string }) => m.id);
+  return ids.slice(0, maxResults);
 }
 
 /** Fetch one message and flatten it into headers + bodies. */
@@ -223,14 +239,49 @@ export async function getMessage(
   };
 }
 
-/** The Gmail address behind the grant, shown in the UI. */
-export async function getProfileEmail(accessToken: string): Promise<string> {
+export interface GmailProfile {
+  ok: boolean;
+  emailAddress: string;
+  /** Google's machine-readable reason, e.g. accessNotConfigured (API disabled). */
+  reason: string;
+  status: number;
+  message: string;
+}
+
+/**
+ * Reads the mailbox profile. Failures are returned rather than thrown, with
+ * Google's reason attached, so callers can tell "the Gmail API is disabled for
+ * this Cloud project" apart from "the grant was revoked".
+ */
+export async function getProfile(accessToken: string): Promise<GmailProfile> {
   const resp = await fetch(`${GMAIL_API}/profile`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  if (!resp.ok) return "";
-  const payload = await resp.json();
-  return String(payload?.emailAddress || "");
+  const payload = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    return {
+      ok: false,
+      emailAddress: "",
+      reason: String(
+        payload?.error?.errors?.[0]?.reason || payload?.error?.status || `http_${resp.status}`,
+      ),
+      status: resp.status,
+      message: String(payload?.error?.message || ""),
+    };
+  }
+  return {
+    ok: true,
+    emailAddress: String(payload?.emailAddress || ""),
+    reason: "",
+    status: resp.status,
+    message: "",
+  };
+}
+
+/** The Gmail address behind the grant, shown in the UI. */
+export async function getProfileEmail(accessToken: string): Promise<string> {
+  const profile = await getProfile(accessToken);
+  return profile.ok ? profile.emailAddress : "";
 }
 
 /**
@@ -248,4 +299,9 @@ export function buildJobAlertQuery(days = 14): string {
     .join(" OR ");
 
   return `(${senders}) newer_than:${days}d`;
+}
+
+/** NaukriGulf digests are the richest source, so they are scanned first. */
+export function buildNaukriGulfQuery(days = 14): string {
+  return `from:naukrigulf.com newer_than:${days}d`;
 }

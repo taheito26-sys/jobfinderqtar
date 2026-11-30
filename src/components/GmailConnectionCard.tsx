@@ -29,13 +29,20 @@ interface GmailConnection {
 interface ScanResult {
   jobs_imported: number;
   messages_scanned: number;
+  messages_already_seen?: number;
   jobs_found: number;
   jobs_skipped: number;
 }
 
 type Phase = 'idle' | 'connecting' | 'finishing' | 'scanning';
 
-const SCAN_BODY = { days: 14, limit: 25 };
+/**
+ * Scan window for the automatic first scan and "Scan now".
+ * NaukriGulf digests are read first, so the 100-email budget goes to the
+ * richest source; later scans pick up where this one stopped (already-read
+ * messages are skipped server-side).
+ */
+const SCAN_BODY = { days: 90, limit: 100 };
 
 /** Remove the OAuth payload from the address bar once it has been used. */
 function cleanRedirectUrl() {
@@ -89,10 +96,17 @@ const GmailConnectionCard = () => {
       return;
     }
     setActionError(null);
-    toast({
-      title: `Imported ${data.jobs_imported} job${data.jobs_imported === 1 ? '' : 's'}`,
-      description: scanSummary(data),
-    });
+    if (data.messages_scanned === 0) {
+      toast({
+        title: 'You are all caught up',
+        description: `${data.messages_already_seen ?? 0} alert email(s) already scanned — no new jobs since the last check.`,
+      });
+    } else {
+      toast({
+        title: `Imported ${data.jobs_imported} job${data.jobs_imported === 1 ? '' : 's'}`,
+        description: scanSummary(data),
+      });
+    }
     void loadStatus();
   }, [loadStatus, toast]);
 
@@ -295,7 +309,8 @@ const GmailConnectionCard = () => {
             </Button>
             <p className="text-xs text-muted-foreground">
               Google asks for read-only Gmail access. The first scan starts automatically
-              and looks at the last two weeks of job alerts.
+              and reads up to 100 job alerts from the last three months, starting
+              with NaukriGulf.
             </p>
           </>
         )}

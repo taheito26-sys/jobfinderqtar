@@ -12,6 +12,7 @@ import {
   parseLinkedInAlert,
   parseLocation,
   parseNaukrigulfDigest,
+  resolveTrackedLink,
   stripAuthTokens,
 } from '../../supabase/functions/_shared/email-job-parsers.ts';
 import { htmlToText } from '../../supabase/functions/_shared/gmail-client.ts';
@@ -86,6 +87,33 @@ describe('parseNaukrigulfDigest', () => {
     expect(jobs[0].posted_hint).toBe('8 Jul');
     expect(jobs[1].posted_hint).toBe('2d');
   });
+
+  it('drops footer and newsletter blocks that imitate a job layout', () => {
+    const text = [
+      'Head of Information Technology (IT)',
+      'Confidential Company',
+      '10 - 16 Years',
+      'Dubai - United Arab Emirates (UAE)',
+      '8 Jul',
+      'If you come across any suspicious communication, report to us',
+      'abuse@naukrigulf.com',
+      '5 - 10 Years',
+      'Qatar - Qatar',
+    ].join('\n');
+    const jobs = parseNaukrigulfDigest(text);
+    expect(jobs.map((job) => job.title)).toEqual(['Head of Information Technology (IT)']);
+  });
+
+  it('drops editorial articles linked under /career-tips/', () => {
+    const text = [
+      'How do you build a stronger career network',
+      'NaukriGulf Team',
+      '2 - 5 Years',
+      'Qatar - Qatar',
+    ].join('\n');
+    const html = '<a href="https://www.naukrigulf.com/career-tips/is-your-notice-period-hurting-your-job-search">Read</a>';
+    expect(parseNaukrigulfDigest(text, html)).toEqual([]);
+  });
 });
 
 describe('stripAuthTokens', () => {
@@ -142,6 +170,52 @@ describe('parseNaukrigulfDigest link handling', () => {
   it('still parses jobs when no HTML part is present', () => {
     expect(parseNaukrigulfDigest(digest, '')).toHaveLength(15);
     expect(parseNaukrigulfDigest(digest, '')[0].apply_url).toBe('');
+  });
+
+  it('resolves NaukriGulf click-tracking wrappers to the real job page', () => {
+    const jobUrl =
+      'https://www.naukrigulf.com/it-manager-jobs-in-doha-qatar-in-ooredoo-8-to-13-years-n-cd-1-jid-061026500634';
+    const bounce =
+      'https://www.naukrigulf.com/nglogin/user/mailerLogin?conmailer=ABC%7C%7E%7Cxyz&rUrl=' +
+      encodeURIComponent(`${jobUrl}?utm_medium=email&utm_term=logo`);
+    const tracking =
+      'https://ccs-tracking.naukrigulf.com?data=%7B%22clickPosition%22%3A1%7D&amp;redirect=' +
+      encodeURIComponent(bounce);
+    const html = `<a href="${tracking}">IT Manager</a>`;
+
+    expect(parseNaukrigulfDigest(digest, html)[0].apply_url).toBe(jobUrl);
+  });
+
+  it('drops tracking links that bounce to the homepage or unsubscribe page', () => {
+    const wrap = (target: string) =>
+      'https://ccs-tracking.naukrigulf.com?data=%7B%7D&amp;redirect=' + encodeURIComponent(target);
+    const html = [
+      `<a href="${wrap('https://www.naukrigulf.com?utm_term=logo')}">Logo</a>`,
+      `<a href="${wrap('https://www.naukrigulf.com/mnj/userProfile/settings/mailer/CS')}">Unsubscribe</a>`,
+    ].join('');
+
+    expect(parseNaukrigulfDigest(digest, html)[0].apply_url).toBe('');
+  });
+});
+
+describe('resolveTrackedLink', () => {
+  it('leaves direct links untouched', () => {
+    expect(resolveTrackedLink('https://www.naukrigulf.com/job-123')).toBe(
+      'https://www.naukrigulf.com/job-123',
+    );
+  });
+
+  it('follows redirect and nested rUrl hops', () => {
+    const jobUrl =
+      'https://www.naukrigulf.com/solutions-architect-jobs-in-dubai-uae-in-acme-5-to-10-years-n-cd-2-jid-1';
+    const bounce = `https://www.naukrigulf.com/nglogin/user/mailerLogin?rUrl=${encodeURIComponent(jobUrl)}`;
+    const tracking = `https://ccs-tracking.naukrigulf.com?redirect=${encodeURIComponent(bounce)}`;
+    expect(resolveTrackedLink(tracking)).toBe(jobUrl);
+  });
+
+  it('rejects unparseable and non-http links', () => {
+    expect(resolveTrackedLink('javascript:alert(1)')).toBe('');
+    expect(resolveTrackedLink('not-a-url')).toBe('');
   });
 });
 
@@ -236,6 +310,15 @@ describe('parseGenericJobEmail', () => {
 
   it('does not invent jobs from prose', () => {
     const text = 'Thanks for signing up.\nYour preferences have been saved.';
+    expect(parseGenericJobEmail(text)).toEqual([]);
+  });
+
+  it('ignores newsletter slogans that look like "Title - Company"', () => {
+    const text = [
+      'Make smarter career moves - every stage',
+      'Should you take a better job - a smaller company?',
+      'Doha, Qatar',
+    ].join('\n');
     expect(parseGenericJobEmail(text)).toEqual([]);
   });
 });

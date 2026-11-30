@@ -83,6 +83,55 @@ export function stripAuthTokens(rawUrl: string): string {
 const QATAR_PATTERN = /\b(qatar|doha|lusail|al\s*wakrah|al\s*rayyan)\b/i;
 
 /**
+ * Unwrap click-tracking wrappers.
+ *
+ * NaukriGulf sends every link in its digests through
+ * `ccs-tracking.naukrigulf.com?data=…&redirect=<real URL>`; the redirect target
+ * is the actual job page. Storing the wrapper instead meant every job in every
+ * digest shared one near-identical tracking URL, so the scan treated 719 of
+ * 720 parsed jobs as duplicates of the first one. Resolving the redirect (up to
+ * three hops) and stripping identity parameters gives one stable URL per job.
+ */
+export function resolveTrackedLink(rawUrl: string): string {
+  let current = stripAuthTokens(rawUrl);
+  for (let depth = 0; depth < 4 && current; depth++) {
+    let url: URL;
+    try {
+      url = new URL(current);
+    } catch {
+      return "";
+    }
+    // "redirect" is the outer tracking hop; "rUrl" is the nested target inside
+    // NaukriGulf's mailer-login bounce page.
+    let redirect = "";
+    for (const name of ["redirect", "rUrl", "rurl", "url", "u", "target"]) {
+      const value = url.searchParams.get(name);
+      if (value) {
+        redirect = value;
+        break;
+      }
+    }
+    if (!redirect) return current;
+    const next = stripAuthTokens(redirect);
+    if (!next) return current;
+    current = next;
+  }
+  // Digest mailers append their own campaign parameters to the resolved job
+  // page; they are pure noise once the real URL is known.
+  try {
+    const finalUrl = new URL(current);
+    if (/naukrigulf\.com$/i.test(finalUrl.hostname)) {
+      for (const name of ["mailerId", "filename", "jobPosition", "lang"]) {
+        finalUrl.searchParams.delete(name);
+      }
+    }
+    return finalUrl.toString();
+  } catch {
+    return current;
+  }
+}
+
+/**
  * Pull the country out of a digest location string.
  * Format is "City , City - Country" or just "Country - Country".
  */
@@ -186,7 +235,29 @@ export function parseNaukrigulfDigest(text: string, html = ""): ParsedEmailJob[]
     });
   }
 
-  return jobs;
+  // Filtering happens after link assignment so the nth block still owns the
+  // nth link; dropping entries inside the loop would shift every later URL.
+  return jobs.filter((job) => !isNaukrigulfNoise(job));
+}
+
+/**
+ * Digest footers and newsletter teasers occasionally imitate the job layout
+ * (a title line, a "company" line, an experience line). They are not postings.
+ */
+function isNaukrigulfNoise(job: ParsedEmailJob): boolean {
+  const title = job.title.trim();
+  const company = job.company.trim();
+  if (!title || !company) return true;
+  // Footer helpdesk lines: "abuse@naukrigulf.com", "support@..."
+  if (company.includes("@")) return true;
+  if (/^(how do you|if you|report to|this mail|follow us|download the|view all)/i.test(title)) {
+    return true;
+  }
+  // Editorial articles live under /career-tips/ and /news/, not job pages.
+  if (job.apply_url && /naukrigulf\.com\/(career-tips|news|blog)\//i.test(job.apply_url)) {
+    return true;
+  }
+  return false;
 }
 
 /** The date line that closes a job block, if present. */
@@ -203,22 +274,31 @@ function findDateHint(lines: string[], experienceIndex: number): string {
  */
 export function extractJobLinks(html: string, hostPattern: RegExp): string[] {
   if (!html) return [];
-
   const seen = new Set<string>();
   const links: string[] = [];
-
-  for (const match of String(html).matchAll(/href=["']([^"']+)["']/gi)) {
-    const cleaned = stripAuthTokens(match[1]);
+  for (const match of String(html).matchAll(/<a\b[^>]*href=["']([^"']+)["']/gi)) {
+    // HTML-escaped query separators ("&amp;redirect=") must be decoded first,
+    // otherwise the redirect parameter is invisible to URLSearchParams.
+    const href = match[1].replace(/&amp;/gi, "&").replace(/&#0*38;/g, "&");
+    const cleaned = resolveTrackedLink(href);
     if (!cleaned || !hostPattern.test(cleaned)) continue;
     // Skip obvious chrome destinations.
-    if (/unsubscribe|preferences|privacy|terms|\/app\b|play\.google|apps\.apple/i.test(cleaned)) {
+    if (/unsubscribe|preferences|privacy|terms|\/app\b|play\.google|apps\.apple|mailerlogin|\/login\b|\/settings\b/i.test(cleaned)) {
       continue;
     }
-    if (seen.has(cleaned)) continue;
-    seen.add(cleaned);
+    // Homepage and section landing pages are not job postings.
+    let path = "";
+    try {
+      path = new URL(cleaned).pathname.replace(/\/+$/, "");
+    } catch {
+      continue;
+    }
+    if (!path) continue;
+    const key = cleaned.split("?")[0].replace(/\/+$/, "").toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     links.push(cleaned);
   }
-
   return links;
 }
 
@@ -310,29 +390,34 @@ export function parseGulfBoardAlert(
  */
 export function parseGenericJobEmail(text: string, html = ""): ParsedEmailJob[] {
   const lines = String(text || "").split(/\r?\n/).map(cleanLine);
-  const links = extractJobLinks(html, /https?:/i);
+  const links = extractJobLinks(html, /https?:/i).filter(
+    (link) => !/fonts\.googleapis|googleapis\.com\/css|\.(css|js|png|jpe?g|svg|gif)(\?|$)/i.test(link),
+  );
   const jobs: ParsedEmailJob[] = [];
   const seen = new Set<string>();
-
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (!line || isNoise(line) || line.length > 160) continue;
-
     const match = line.match(/^(.{3,90}?)\s+(?:at|@|[-–—|])\s+(.{2,60})$/i);
     if (!match) continue;
-
     const title = match[1].trim();
     const company = match[2].trim();
-
     // A "title" that names a country is almost certainly a location line.
     if (GULF_COUNTRY.test(title)) continue;
     if (!/[a-z]/i.test(title) || !/[a-z]/i.test(company)) continue;
-
+    // Marketing copy ("Should you take a better job - a smaller company?")
+    // wraps across lines and imitates the "Title - Company" shape.
+    if (title.endsWith('?') || company.endsWith('?')) continue;
+    if (/^(make smarter|how do|how to|should you|your future|discover|unlock|explore)\b/i.test(title)) {
+      continue;
+    }
+    // Require a Gulf location nearby; without one the line is probably prose.
+    const locationLine =
+      lines.slice(Math.max(0, i - 2), i + 4).find((candidate) => GULF_COUNTRY.test(candidate)) || "";
+    if (!locationLine) continue;
     const key = `${title.toLowerCase()}|${company.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
-
-    const locationLine = lines.find((candidate) => GULF_COUNTRY.test(candidate)) || "";
-
     jobs.push({
       title,
       company,
