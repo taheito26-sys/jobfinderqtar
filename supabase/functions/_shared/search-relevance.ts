@@ -45,6 +45,25 @@ const STOP_WORDS = new Set([
   "the", "and", "of", "in", "at", "for", "to", "a", "an", "with", "on", "by", "from",
 ]);
 
+// Role words must be evidenced by the job itself (title, requirements or
+// description), not by a company name like "Candidzone HR Solutions".
+const ROLE_QUERY_WORDS = new Set([
+  "hr", "human", "resources", "recruiter", "recruitment", "talent", "acquisition",
+  "manager", "management", "specialist", "officer", "assistant", "executive",
+  "engineer", "engineering", "developer", "architect", "architecture", "accountant",
+  "accounting", "analyst", "consultant", "coordinator", "supervisor", "director",
+  "nurse", "nursing", "driver", "teacher", "trainer", "sales", "marketing", "finance",
+  "financial", "security", "chef", "waiter", "cashier", "receptionist", "administrator",
+  "technician", "designer", "programmer", "electrician", "mechanic", "plumber",
+  "carpenter", "welder", "painter", "cleaner", "housekeeper", "nanny", "barista",
+  "pharmacist", "doctor", "dentist", "therapist", "physiotherapist", "radiographer",
+  "technologist", "intern", "lead", "senior", "junior",
+]);
+
+function isRoleQueryToken(token: string): boolean {
+  return ROLE_QUERY_WORDS.has(token);
+}
+
 /** Parse quotes, -exclusions and ordinary terms. */
 export function parseSearchQuery(raw: string): ParsedSearchQuery {
   const phrases: string[] = [];
@@ -133,13 +152,11 @@ function requirementText(job: SearchableJob): string {
 function scoreSingleVariant(job: SearchableJob, variant: string): JobSearchRelevance {
   const parsed = parseSearchQuery(variant);
   const fields = [
-    { text: normalizeMultilingualText(String(job.title || "")), weight: 5 },
-    {
-      text: normalizeMultilingualText([job.company, job.location].filter(Boolean).join(" ")),
-      weight: 3,
-    },
-    { text: normalizeMultilingualText(requirementText(job)), weight: 1.5 },
-    { text: normalizeMultilingualText(String(job.description || "")), weight: 1 },
+    { kind: "title", text: normalizeMultilingualText(String(job.title || "")), weight: 5 },
+    { kind: "company", text: normalizeMultilingualText(String(job.company || "")), weight: 2 },
+    { kind: "location", text: normalizeMultilingualText(String(job.location || "")), weight: 3 },
+    { kind: "requirements", text: normalizeMultilingualText(requirementText(job)), weight: 1.5 },
+    { kind: "description", text: normalizeMultilingualText(String(job.description || "")), weight: 1 },
   ];
   const allText = fields.map((field) => field.text).filter(Boolean).join(" ");
   if (!allText) return EMPTY_RELEVANCE;
@@ -154,7 +171,7 @@ function scoreSingleVariant(job: SearchableJob, variant: string): JobSearchRelev
     const normalizedPhrase = normalizeMultilingualText(phrase);
     if (!normalizedPhrase) continue;
     if (fields[0].text.includes(normalizedPhrase)) phraseScore += 25;
-    else if (fields[1].text.includes(normalizedPhrase)) phraseScore += 15;
+    else if (fields[1].text.includes(normalizedPhrase) || fields[2].text.includes(normalizedPhrase)) phraseScore += 15;
     else if (allText.includes(normalizedPhrase)) phraseScore += 8;
     else return EMPTY_RELEVANCE;
   }
@@ -179,10 +196,14 @@ function scoreSingleVariant(job: SearchableJob, variant: string): JobSearchRelev
   const matchedTokens: string[] = [];
 
   for (const token of tokens) {
+    const roleToken = isRoleQueryToken(token);
     let bestWeight = 0;
     let tokenFuzzy = false;
     for (const field of fields) {
       if (!field.text) continue;
+      // A company name such as "Candidzone HR Solutions" must not satisfy the
+      // "HR" role word; location likewise. Non-role qualifiers (QNB, Doha) may.
+      if (roleToken && (field.kind === "company" || field.kind === "location")) continue;
       const fieldTokens = field.text.split(" ").filter(Boolean);
       let fieldFuzzy = false;
       const hit = fieldTokens.some((fieldToken) => {

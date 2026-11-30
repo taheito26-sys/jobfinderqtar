@@ -177,6 +177,38 @@ describe('in-feed search relevance', () => {
     expect(result.score).toBeGreaterThanOrEqual(80);
   });
 
+  it('does not let a company name satisfy a role word', () => {
+    const falsePositive = scoreJobSearchRelevance(
+      { title: 'Senior Project Specialist', company: 'Candidzone HR Solutions', location: 'Doha, Qatar' },
+      'HR Manager',
+    );
+    expect(falsePositive.matched).toBe(false);
+  });
+
+  it('still accepts a company qualifier like QNB', () => {
+    const qnb = scoreJobSearchRelevance(
+      { title: 'Sales Manager', company: 'QNB Group', location: 'Doha, Qatar' },
+      'QNB sales',
+    );
+    expect(qnb.matched).toBe(true);
+  });
+
+  it('still matches a real HR title at an HR-named company', () => {
+    const hr = scoreJobSearchRelevance(
+      { title: 'HR Specialist', company: 'Candidzone HR Solutions' },
+      'HR',
+    );
+    expect(hr.matched).toBe(true);
+  });
+
+  it('still matches location-only queries', () => {
+    const doha = scoreJobSearchRelevance(
+      { title: 'Project Manager', company: 'Al Baddad International', location: 'Doha, Qatar' },
+      'Doha',
+    );
+    expect(doha.matched).toBe(true);
+  });
+
   it('rejects an unrelated role and treats an empty query as match-all', () => {
     expect(scoreJobSearchRelevance({ title: 'Pastry Chef' }, 'civil engineer').matched).toBe(false);
     expect(scoreJobSearchRelevance({ title: 'Pastry Chef' }, '   ')).toMatchObject({ matched: true, score: 0 });
