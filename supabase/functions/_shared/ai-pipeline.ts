@@ -185,12 +185,23 @@ async function callAnthropic(
     // request names the workspace they belong to.
     if (config.workspaceId) headers["anthropic-workspace-id"] = config.workspaceId;
 
-    response = await fetch(config.url, { method: "POST", headers, body: JSON.stringify(body) });
+    const post = () => fetch(config.url, { method: "POST", headers, body: JSON.stringify(body) });
+
+    response = await post();
+    let err = response.ok ? "" : await response.clone().text();
+    // Newer Claude models (Sonnet 5.5, Opus 5.x) reject forced tool_choice
+    // ("type: tool"/"any"). Retry with automatic tool choice; the prompt still
+    // asks for the tool, and plain-text JSON is handled below.
+    if (!response.ok && response.status === 400 && /tool_choice/i.test(err) && body.tool_choice) {
+      console.warn(`[Claude] ${config.model} rejected forced tool_choice; retrying with automatic tool choice.`);
+      delete body.tool_choice;
+      response = await post();
+      err = response.ok ? "" : await response.clone().text();
+    }
     if (response.ok) {
       if (i > 0) console.warn(`[Claude] Primary key rejected (workspace scope); used the spare ai_key_anthropic key.`);
       break;
     }
-    const err = await response.clone().text();
     console.error(`${config.name} (${config.model}) error:`, response.status, err);
     const workspaceIssue = response.status === 400 && /workspace/i.test(err);
     if (!workspaceIssue || i === keys.length - 1) {
@@ -212,7 +223,7 @@ async function callAnthropic(
   const data = await response.json();
   const toolUse = data.content?.find((c: any) => c.type === "tool_use");
   if (toolUse) return { tool_arguments: JSON.stringify(toolUse.input) };
-  return { tool_arguments: data.content?.find((c: any) => c.type === "text")?.text || "{}" };
+  return { tool_arguments: extractJson(data.content?.find((c: any) => c.type === "text")?.text || "{}") };
 }
 
 async function callOpenAICompat(
@@ -247,7 +258,16 @@ async function callOpenAICompat(
   const aiResult = await response.json();
   const toolCall = aiResult.choices?.[0]?.message?.tool_calls?.[0];
   if (toolCall) return { tool_arguments: toolCall.function.arguments };
-  return { tool_arguments: aiResult.choices?.[0]?.message?.content || "{}" };
+  return { tool_arguments: extractJson(aiResult.choices?.[0]?.message?.content || "{}") };
+}
+
+/** Pull a JSON object out of a plain-text reply (fenced or with prose around it). */
+function extractJson(text: string): string {
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = (fence ? fence[1] : text).trim();
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  return start >= 0 && end > start ? candidate.slice(start, end + 1) : candidate;
 }
 
 /** Call AI with text-only response (no tool calling) */
