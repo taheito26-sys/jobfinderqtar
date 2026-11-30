@@ -345,13 +345,15 @@ export async function runPipeline(opts: {
 
   for (let i = 0; i < config.providers.length; i++) {
     const provider = config.providers[i];
-    const isFirst = i === 0;
     const isLast = i === config.providers.length - 1;
+    // If every provider before this one failed there is no draft to review,
+    // so this provider drafts from scratch instead of reviewing nothing.
+    const isFirst = i === 0 || currentOutput === null;
 
     let messages: any[];
 
     if (isFirst) {
-      console.log(`[Pipeline] Step ${i + 1}/${config.providers.length}: ${provider.name} (${provider.model}) — DRAFT`);
+      console.log(`[Pipeline] Step ${i + 1}/${config.providers.length}: ${provider.name} (${provider.model}) — DRAFT${i > 0 ? " (fallback)" : ""}`);
       messages = [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
@@ -391,10 +393,14 @@ Review the output carefully:
       chain.push(`${provider.name} (${provider.model})`);
     } catch (err: any) {
       console.warn(`[Pipeline] ${provider.name} (${provider.model}) failed: ${err.message}. Skipping.`);
-      if (isFirst && !currentOutput) throw err;
       chain.push(`${provider.name} (skipped)`);
+      // Keep the error only if nobody produced output; otherwise the next
+      // provider (or the completed review) still gives a usable answer.
+      if (isLast && !currentOutput) throw err;
     }
   }
+
+  if (!currentOutput) throw new Error("All AI providers failed");
 
   return {
     result: { tool_arguments: JSON.stringify(currentOutput) },

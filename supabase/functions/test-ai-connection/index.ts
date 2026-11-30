@@ -95,8 +95,25 @@ serve(async (req) => {
       const spare = prefMap["ai_key_anthropic"] || "";
       if (response.status === 400 && /workspace/i.test(errPreview) && spare && spare !== userKey) {
         headers = { "x-api-key": spare, "anthropic-version": "2023-06-01", "Content-Type": "application/json" };
-        response = await fetch(url, { method: "POST", headers, body });
-        usedSpareKey = response.ok;
+        const spareResponse = await fetch(url, { method: "POST", headers, body });
+        if (spareResponse.ok) {
+          response = spareResponse;
+          usedSpareKey = true;
+        } else {
+          // Both keys are unusable for different reasons; say so instead of
+          // hiding the workspace problem behind the spare key's error.
+          const spareErr = await spareResponse.text();
+          let spareMsg = "";
+          try {
+            spareMsg = JSON.parse(spareErr)?.error?.message || "";
+          } catch {
+            spareMsg = "";
+          }
+          throw new Error(
+            `Your Claude key needs a workspace ID (add it in Settings → Workspace ID). ` +
+            `The previous Claude key also failed: ${spareMsg || `HTTP ${spareResponse.status}`}`
+          );
+        }
       }
     }
     const latency = Date.now() - startTime;
