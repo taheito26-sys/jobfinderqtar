@@ -16,6 +16,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { searchAllSources } from "../_shared/multi-source-search.ts";
 import { recordLedgerSync } from "../_shared/hardline-ledger.ts";
 import { loadLinkedInProfileContext } from "../_shared/linkedin-profile-search.ts";
+import { buildSearchQueryPlan } from "../_shared/search-query.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -68,14 +69,19 @@ Deno.serve(async (req) => {
     const location = country || "Qatar";
 
     const profileContext = await loadLinkedInProfileContext(supabaseClient as any, user.id).catch(() => null);
+    const queryPlan = buildSearchQueryPlan(query, {
+      profileTitles: profileContext?.desiredTitles,
+      limit: 6,
+    });
+    const searchKeywords = queryPlan.core || String(query).trim();
 
     console.log(
-      `[search-jobs] user=${user.id} query="${query}" location="${location}" limit=${limit}`
+      `[search-jobs] user=${user.id} query="${query}" keywords="${searchKeywords}" location="${location}" limit=${limit}`
     );
 
     // ── Multi-source search ─────────────────────────────────────────────────
     const result = await searchAllSources({
-      keywords: query,
+      keywords: searchKeywords,
       location,
       limit: Math.min(limit, 100),
       perSourceLimit: 25,
@@ -116,6 +122,13 @@ Deno.serve(async (req) => {
         jobs,
         counts,
         provider: "multi-source",
+        query_variants: result.query_variants,
+        query_plan: {
+          original: query,
+          core: searchKeywords,
+          cleaned: queryPlan.cleaned,
+          related: queryPlan.related,
+        },
         sources_with_results,
         sources_without_results: result.sources_without_results,
         sources_unavailable: result.sources_unavailable,

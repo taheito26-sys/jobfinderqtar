@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  buildSearchQueryPlan,
+  cleanSearchQuery,
+  expandRelatedTitles,
+} from '../../supabase/functions/_shared/search-query.ts';
+import {
+  computeSearchRank,
+  isLikelyListingJob,
+  rankSearchJobs,
+} from '../../supabase/functions/_shared/search-ranking.ts';
+import { buildLinkedInSearchVariants } from '../../supabase/functions/_shared/linkedin-profile-search.ts';
+import {
+  editDistance,
+  parseSearchQuery,
+  scoreJobSearchRelevance,
+} from '../lib/search-relevance';
+
+describe('search query understanding', () => {
+  it('strips location suffixes and board noise', () => {
+    expect(cleanSearchQuery('personal trainer jobs in Qatar')).toBe('personal trainer');
+    expect(cleanSearchQuery('software engineer in Doha')).toBe('software engineer');
+    expect(cleanSearchQuery('project manager vacancies')).toBe('project manager');
+    expect(cleanSearchQuery('jobs in Qatar')).toBe('');
+  });
+
+  it('expands a fitness role into related titles', () => {
+    const related = expandRelatedTitles('personal trainer');
+    expect(related).toContain('fitness instructor');
+    expect(related).toContain('fitness coach');
+  });
+
+  it('keeps the cleaned query first and caps the variant list', () => {
+    const plan = buildSearchQueryPlan('personal trainer jobs in Qatar', { limit: 6 });
+    expect(plan.core).toBe('personal trainer');
+    expect(plan.cleaned).toBe(true);
+    expect(plan.variants[0]).toBe('personal trainer');
+    expect(plan.variants).toContain('fitness instructor');
+    expect(plan.variants.length).toBeLessThanOrEqual(6);
+  });
+
+  it('adds profile titles only when they are close to the query', () => {
+    const plan = buildSearchQueryPlan('personal trainer', {
+      profileTitles: ['Senior Personal Trainer', 'Sales Manager'],
+      limit: 10,
+    });
+    expect(plan.variants).toContain('Senior Personal Trainer');
+    expect(plan.variants).not.toContain('Sales Manager');
+  });
+
+  it('translates an Arabic query while keeping the original first', () => {
+    const plan = buildSearchQueryPlan('مهندس مدني', { limit: 6 });
+    expect(plan.core).toBe('مهندس مدني');
+    expect(plan.variants).toContain('مهندس مدني');
+    expect(plan.variants).toContain('civil engineer');
+  });
+
+  it('expands LinkedIn seeds with related titles', () => {
+    const variants = buildLinkedInSearchVariants({ keywords: 'personal trainer' });
+    expect(variants).toContain('personal trainer');
+    expect(variants).toContain('fitness instructor');
+  });
+});
+
+describe('search quality ranking', () => {
+  it('detects listing pages and listing-style titles', () => {
+    expect(isLikelyListingJob({ apply_url: 'https://www.linkedin.com/jobs/search?keywords=personal%20trainer' })).toBe(true);
+    expect(isLikelyListingJob({ title: '250 Personal Trainer jobs in Qatar' })).toBe(true);
+    expect(isLikelyListingJob({
+      title: 'Personal Trainer',
+      company: 'Fitness First',
+      apply_url: 'https://www.linkedin.com/jobs/view/1234567890',
+    })).toBe(false);
+  });
+
+  it('rewards freshness and salary transparency', () => {
+    const fresh = computeSearchRank({ relevance_score: 70, posted_age_days: 3, salary_min: 6000 });
+    const old = computeSearchRank({ relevance_score: 70, posted_age_days: 90, stale: true });
+    expect(fresh).toBeGreaterThan(old);
+  });
+
+  it('filters listings and sorts best-first', () => {
+    const ranked = rankSearchJobs([
+      { title: 'Personal Trainer', relevance_score: 60, posted_age_days: 45 },
+      { title: 'Personal Trainer jobs in Qatar', apply_url: 'https://www.linkedin.com/jobs/search?keywords=trainer' },
+      { title: 'Fitness Instructor', relevance_score: 80, posted_age_days: 2 },
+    ]);
+    expect(ranked).toHaveLength(2);
+    expect(ranked[0].title).toBe('Fitness Instructor');
+    expect(ranked[0].search_rank).toBeGreaterThan(ranked[1].search_rank);
+  });
+});
+
+describe('in-feed search relevance', () => {
+  it('parses quoted phrases and exclusions', () => {
+    expect(parseSearchQuery('"project manager" -sales')).toEqual({
+      tokens: [],
+      phrases: ['project manager'],
+      excluded: ['sales'],
+    });
+  });
+
+  it('ranks a title hit above a description-only hit', () => {
+    const titleHit = scoreJobSearchRelevance({ title: 'Senior Accountant' }, 'accountant');
+    const descriptionHit = scoreJobSearchRelevance(
+      { title: 'Office Assistant', description: 'Support the accountant with invoices.' },
+      'accountant',
+    );
+    expect(titleHit.matched).toBe(true);
+    expect(descriptionHit.matched).toBe(true);
+    expect(titleHit.score).toBeGreaterThan(descriptionHit.score);
+  });
+
+  it('tolerates a small typo', () => {
+    const typo = scoreJobSearchRelevance({ title: 'Accountant' }, 'accountent');
+    expect(typo.matched).toBe(true);
+    expect(typo.fuzzy).toBe(true);
+    expect(editDistance('accountent', 'accountant', 2)).toBe(1);
+  });
+
+  it('honours exclusions', () => {
+    const excluded = scoreJobSearchRelevance(
+      { title: 'Sales Manager', description: 'Accounting and sales leadership.' },
+      'accountant -sales',
+    );
+    expect(excluded.matched).toBe(false);
+  });
+
+  it('requires quoted phrases', () => {
+    const phraseHit = scoreJobSearchRelevance({ title: 'Senior Project Manager' }, '"project manager"');
+    const phraseMiss = scoreJobSearchRelevance({ title: 'Project Coordinator' }, '"project manager"');
+    expect(phraseHit.matched).toBe(true);
+    expect(phraseHit.titleMatch).toBe(true);
+    expect(phraseMiss.matched).toBe(false);
+  });
+
+  it('matches an Arabic query against an English title', () => {
+    const result = scoreJobSearchRelevance({ title: 'Civil Engineer' }, 'مهندس مدني');
+    expect(result.matched).toBe(true);
+    expect(result.score).toBeGreaterThanOrEqual(80);
+  });
+
+  it('rejects an unrelated role and treats an empty query as match-all', () => {
+    expect(scoreJobSearchRelevance({ title: 'Pastry Chef' }, 'civil engineer').matched).toBe(false);
+    expect(scoreJobSearchRelevance({ title: 'Pastry Chef' }, '   ')).toMatchObject({ matched: true, score: 0 });
+  });
+});

@@ -30,7 +30,7 @@ import ImportJobDialog from '@/components/ImportJobDialog';
 import BulkSearchDialog from '@/components/BulkSearchDialog';
 import { JobWarningBadge, resolveJobFlags } from '@/components/JobFlagsBadges';
 import { hasScamWarning } from '../../supabase/functions/_shared/job-flags';
-import { matchesJobSearch } from '../../supabase/functions/_shared/job-synonyms';
+import { scoreJobSearchRelevance, type JobSearchRelevance } from '@/lib/search-relevance';
 import JobSearchHub from '@/components/JobSearchHub';
 import { formatDistanceToNow } from 'date-fns';
 import QuickApplyButton from '@/components/QuickApplyButton';
@@ -497,12 +497,20 @@ const JobFeed = () => {
     [jobs, matches, feedMode, duplicateData.byJobId],
   );
 
+  const searchRelevance = useMemo(() => {
+    const map = new Map<string, JobSearchRelevance>();
+    const term = search.trim();
+    if (!term) return map;
+    for (const job of feedModeJobs) map.set(job.id, scoreJobSearchRelevance(job, term));
+    return map;
+  }, [feedModeJobs, search]);
+
   const filtered = useMemo(() => feedModeJobs
     .filter(j => {
       // Hide archived jobs unless explicitly viewing them
       if (statusFilter !== 'archived' && j.status === 'archived') return false;
       if (statusFilter === 'archived' && j.status !== 'archived') return false;
-      const matchesSearch = matchesJobSearch(j, search);
+      const matchesSearch = !search.trim() || Boolean(searchRelevance.get(j.id)?.matched);
       const keywordHaystack = [j.title, j.company, j.location, j.description, ...(Array.isArray(j.requirements) ? j.requirements : [])]
         .filter(Boolean)
         .join(' ')
@@ -540,12 +548,16 @@ const JobFeed = () => {
         matchesIndustry && matchesSource && matchesSalary && matchesDate && matchesEmploymentType;
     })
     .sort((a, b) => {
+      if (sortBy === 'relevance' && search.trim()) {
+        const relevanceDiff = (searchRelevance.get(b.id)?.score ?? -1) - (searchRelevance.get(a.id)?.score ?? -1);
+        if (relevanceDiff !== 0) return relevanceDiff;
+      }
       if (sortBy === 'score') return (matches[b.id]?.overall_score ?? -1) - (matches[a.id]?.overall_score ?? -1);
       if (sortBy === 'company') return a.company.localeCompare(b.company);
       if (sortBy === 'title') return a.title.localeCompare(b.title);
       if (sortBy === 'salary') return (b.salary_max || b.salary_min || 0) - (a.salary_max || a.salary_min || 0);
       return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-    }), [feedModeJobs, search, activePreset, statusFilter, companyFilter, remoteFilter, locationFilter, scoreRange, recommendationFilter, seniorityFilter, industryFilter, sourceFilter, hasSalary, dateFilter, employmentTypeFilter, sortBy, matches]);
+    }), [feedModeJobs, search, searchRelevance, activePreset, statusFilter, companyFilter, remoteFilter, locationFilter, scoreRange, recommendationFilter, seniorityFilter, industryFilter, sourceFilter, hasSalary, dateFilter, employmentTypeFilter, sortBy, matches]);
 
   // Stats
   const stats = useMemo(() => {
@@ -839,6 +851,7 @@ const JobFeed = () => {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="newest">Newest First</SelectItem>
+            <SelectItem value="relevance">Best match</SelectItem>
             <SelectItem value="score">Score ↓</SelectItem>
             <SelectItem value="salary">Salary ↓</SelectItem>
             <SelectItem value="company">Company A-Z</SelectItem>
@@ -1251,6 +1264,7 @@ const JobFeed = () => {
               key={job.id}
               job={job}
               match={matches[job.id]}
+              searchRelevance={searchRelevance.get(job.id)}
               applicationState={getJobApplicationState(job)}
               selected={selectedJobs.has(job.id)}
               onSelect={toggleJobSelect}
@@ -1270,6 +1284,7 @@ const JobFeed = () => {
               key={job.id}
               job={job}
               match={matches[job.id]}
+              searchRelevance={searchRelevance.get(job.id)}
               applicationState={getJobApplicationState(job)}
               selected={selectedJobs.has(job.id)}
               onSelect={toggleJobSelect}
@@ -1407,7 +1422,7 @@ function getJobSourceBadge(job: any) {
   return null;
 }
 
-const JobCardList = ({ job, match, applicationState, selected, onSelect, onDelete, onArchive, onUnarchive, isArchiveView, formatSalary, userId }: any) => {
+const JobCardList = ({ job, match, searchRelevance, applicationState, selected, onSelect, onDelete, onArchive, onUnarchive, isArchiveView, formatSalary, userId }: any) => {
   const isLI = isLinkedInJob(job);
   const sourceBadge = getJobSourceBadge(job);
   const salary = formatSalary(job.salary_min, job.salary_max, job.salary_currency);
@@ -1470,6 +1485,15 @@ const JobCardList = ({ job, match, applicationState, selected, onSelect, onDelet
             {sourceBadge && (
               <Badge variant="outline" className={`text-[10px] h-5 ${sourceBadge.className}`}>{sourceBadge.label}</Badge>
             )}
+            {searchRelevance?.score > 0 && (
+              <Badge
+                variant="outline"
+                className="text-[10px] h-5 border-primary/30 text-primary"
+                title={searchRelevance.fuzzy ? 'Search relevance (includes a close spelling match)' : 'Search relevance score'}
+              >
+                Relevance {searchRelevance.score}{searchRelevance.fuzzy ? ' ~' : ''}
+              </Badge>
+            )}
             {match && <ScoreBadge score={match.overall_score} />}
             {match?.recommendation && (
               <Badge variant={match.recommendation === 'apply' ? 'default' : match.recommendation === 'skip' ? 'destructive' : 'secondary'} className="text-[10px] capitalize h-5">
@@ -1498,7 +1522,7 @@ const JobCardList = ({ job, match, applicationState, selected, onSelect, onDelet
   );
 };
 
-const JobCardGrid = ({ job, match, applicationState, selected, onSelect, onDelete, onArchive, onUnarchive, isArchiveView, formatSalary, userId }: any) => {
+const JobCardGrid = ({ job, match, searchRelevance, applicationState, selected, onSelect, onDelete, onArchive, onUnarchive, isArchiveView, formatSalary, userId }: any) => {
   const isLI = isLinkedInJob(job);
   const sourceBadge = getJobSourceBadge(job);
   const salary = formatSalary(job.salary_min, job.salary_max, job.salary_currency);
@@ -1565,6 +1589,15 @@ const JobCardGrid = ({ job, match, applicationState, selected, onSelect, onDelet
             )}
             {job.seniority_level && <Badge variant="outline" className="text-[10px] capitalize h-5">{job.seniority_level}</Badge>}
             {sourceBadge && <Badge variant="outline" className={`text-[10px] h-5 ${sourceBadge.className}`}>{sourceBadge.label}</Badge>}
+            {searchRelevance?.score > 0 && (
+              <Badge
+                variant="outline"
+                className="text-[10px] h-5 border-primary/30 text-primary"
+                title={searchRelevance.fuzzy ? 'Search relevance (includes a close spelling match)' : 'Search relevance score'}
+              >
+                Relevance {searchRelevance.score}{searchRelevance.fuzzy ? ' ~' : ''}
+              </Badge>
+            )}
             {salary && <Badge variant="outline" className="text-[10px] h-5 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800">{salary}</Badge>}
           </div>
 

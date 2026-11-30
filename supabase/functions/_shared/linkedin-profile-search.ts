@@ -1,6 +1,7 @@
 import { fetchLinkedInSearch, type LinkedInSearchInput, type LinkedInJobSnippet } from './linkedin-search.ts';
 import { normalizeLinkedInJob } from './linkedin-normalize.ts';
 import { normalizeMultilingualText, queryVariants } from './job-synonyms.ts';
+import { cleanSearchQuery, expandRelatedTitles } from './search-query.ts';
 
 export type LinkedInProfileContext = {
   desiredTitles: string[];
@@ -130,12 +131,16 @@ export function buildLinkedInSearchVariants(input: {
   profile?: LinkedInProfileContext | null;
 }): string[] {
   const seeds = new Set<string>();
-  const keywords = String(input.keywords || '').trim();
+  const keywords = cleanSearchQuery(String(input.keywords || '').trim());
 
   if (keywords) {
     queryVariants(keywords).forEach((variant) => {
       seeds.add(variant);
       buildTitleVariants(variant).forEach((titleVariant) => seeds.add(titleVariant));
+      expandRelatedTitles(variant, 3).forEach((related) => {
+        seeds.add(related);
+        buildTitleVariants(related).forEach((titleVariant) => seeds.add(titleVariant));
+      });
     });
   }
 
@@ -146,6 +151,7 @@ export function buildLinkedInSearchVariants(input: {
     queryVariants(trimmed).forEach((variant) => {
       seeds.add(variant);
       buildTitleVariants(variant).forEach((titleVariant) => seeds.add(titleVariant));
+      expandRelatedTitles(variant, 2).forEach((related) => seeds.add(related));
     });
   });
 

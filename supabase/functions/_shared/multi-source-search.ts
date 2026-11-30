@@ -20,7 +20,6 @@
 
 import {
   fetchProfileAwareLinkedInSearch,
-  buildLinkedInSearchVariants,
   scoreLinkedInJobAgainstProfile,
   type LinkedInProfileContext,
 } from "./linkedin-profile-search.ts";
@@ -34,6 +33,8 @@ import { canonicalJobUrl, jobFingerprintKey, normalizeCompanyForFingerprint, nor
 import { normalizeSalary } from "./salary-normalizer.ts";
 import { normalizeJobDates } from "./date-normalizer.ts";
 import { queryVariants } from "./job-synonyms.ts";
+import { buildSearchQueryPlan } from "./search-query.ts";
+import { isLikelyListingJob, rankSearchJobs } from "./search-ranking.ts";
 
 export type JobSource = "linkedin" | "indeed" | "bayt" | "gulftalent" | "naukrigulf" | "qatarliving" | "tanqeeb";
 
@@ -69,6 +70,8 @@ export interface MultiSourceJob {
   fingerprint?: string;
   posted_age_days?: number | null;
   stale?: boolean;
+  /** Composite quality/freshness rank used to order mixed-source results. */
+  search_rank?: number;
   raw_data?: any;
 }
 
@@ -95,9 +98,9 @@ function deduplicate(jobs: MultiSourceJob[]): MultiSourceJob[] {
   const seenFp = new Set<string>();
   const result: MultiSourceJob[] = [];
 
-  // Sort by relevance_score (desc) first so the best-scored copy wins on dedupe.
+  // Sort by the composite rank first so the best copy wins on dedupe.
   const sorted = [...jobs].sort(
-    (a, b) => (b.relevance_score ?? 0) - (a.relevance_score ?? 0)
+    (a, b) => (b.search_rank ?? b.relevance_score ?? 0) - (a.search_rank ?? a.relevance_score ?? 0)
   );
 
   for (const job of sorted) {
@@ -147,10 +150,14 @@ function buildExternalVariants(
   keywords: string,
   profile?: LinkedInProfileContext | null
 ): string[] {
-  if (!profile) return queryVariants(keywords);
-  const all = buildLinkedInSearchVariants({ keywords, profile });
-  const capped = all.slice(0, EXTERNAL_VARIANT_LIMIT);
-  return capped.length > 0 ? capped : queryVariants(keywords);
+  // Query-first expansion: a specific search should not be hijacked by every
+  // title in a long profile. Profile titles are only added when they are
+  // genuinely related to the query.
+  const plan = buildSearchQueryPlan(keywords, {
+    profileTitles: profile?.desiredTitles,
+    limit: EXTERNAL_VARIANT_LIMIT,
+  });
+  return plan.variants.length > 0 ? plan.variants : queryVariants(keywords);
 }
 
 /**
@@ -215,7 +222,7 @@ async function fetchLinkedIn(
       stale: dates.stale,
     };
     return mapped;
-  });
+  }).filter((job) => !isLikelyListingJob(job));
 }
 
 /** The shape every external (non-LinkedIn) source returns. */
@@ -237,19 +244,20 @@ interface ExternalSourceJob {
 async function fetchExternalSource(
   source: JobSource,
   search: (variant: string, perVariant: number) => Promise<ExternalSourceJob[]>,
-  keywords: string,
+  variants: string[],
   limit: number,
   profile?: LinkedInProfileContext | null,
   maxVariants = EXTERNAL_VARIANT_LIMIT
 ): Promise<MultiSourceJob[]> {
-  const variants = buildExternalVariants(keywords, profile).slice(0, maxVariants);
-  const perVariant = Math.max(5, Math.ceil(limit / variants.length));
+  const selectedVariants = variants.slice(0, maxVariants);
+  const perVariant = Math.max(5, Math.ceil(limit / Math.max(1, selectedVariants.length)));
   const all: MultiSourceJob[] = [];
 
-  for (const variant of variants) {
+  for (const variant of selectedVariants) {
     try {
       const jobs = await search(variant, perVariant);
       for (const j of jobs) {
+        if (isLikelyListingJob(j)) continue;
         const dates = normalizeJobDates({ source_created_at: j.source_created_at });
         const salary = normalizeSalary({ description: j.description, title: j.title });
         const fingerprint = jobFingerprintKey({
@@ -310,6 +318,7 @@ export interface MultiSourceSearchResult {
   jobs: MultiSourceJob[];
   counts: Record<JobSource | string, number>;
   total: number;
+  query_variants: string[];
   sources_queried: string[];
   sources_with_results: string[];
   /** Queried sources that returned nothing, so callers can surface it in the UI. */
@@ -340,13 +349,11 @@ export async function searchAllSources(
   };
 
   const profileApplied = !!profile;
+  const externalVariants = buildExternalVariants(keywords, profile);
   console.log(
     `[MultiSource] Searching "${keywords}" | location="${location}" | profile=${profileApplied} | sources=${JSON.stringify(sources)}`
   );
-  if (profileApplied) {
-    const variants = buildLinkedInSearchVariants({ keywords, profile }).slice(0, EXTERNAL_VARIANT_LIMIT);
-    console.log(`[MultiSource] Profile variants for external sources: ${JSON.stringify(variants)}`);
-  }
+  console.log(`[MultiSource] Query variants: ${JSON.stringify(externalVariants)}`);
 
   const fetches: Promise<{ source: string; jobs: MultiSourceJob[] }>[] = [];
 
@@ -358,7 +365,7 @@ export async function searchAllSources(
     if (!isEnabled(source)) return;
     fetches.push(
       withTimeout(
-        fetchExternalSource(source, search, keywords, perSourceLimit, profile, opts.maxVariants),
+        fetchExternalSource(source, search, externalVariants, perSourceLimit, profile, opts.maxVariants),
         source,
         opts.timeoutMs
       ).then((jobs) => ({ source, jobs }))
@@ -417,13 +424,11 @@ export async function searchAllSources(
     `[MultiSource] Raw counts: ${Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(", ")}`
   );
 
-  // Final dedupe + rank-aware slice.
-  const deduped = deduplicate(allJobs);
-  const finalJobs = profileApplied
-    ? deduped
-        .sort((a, b) => (b.relevance_score ?? 0) - (a.relevance_score ?? 0))
-        .slice(0, limit)
-    : deduped.slice(0, limit);
+  // Final quality/freshness rank + dedupe + slice. Ranking before dedupe lets
+  // the better copy of a duplicate win (fresh direct listing over stale copy).
+  const rankedJobs = rankSearchJobs(allJobs);
+  const deduped = deduplicate(rankedJobs);
+  const finalJobs = deduped.slice(0, limit);
 
   console.log(
     `[MultiSource] After dedup: ${finalJobs.length} jobs (from ${allJobs.length} raw, profile_applied=${profileApplied})`
@@ -433,6 +438,7 @@ export async function searchAllSources(
     jobs: finalJobs,
     counts,
     total: finalJobs.length,
+    query_variants: externalVariants,
     sources_queried: sourcesQueried,
     sources_with_results: sourcesWithResults,
     sources_without_results: sourcesWithoutResults,

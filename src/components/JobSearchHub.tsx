@@ -12,6 +12,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { buildHardlineJobInsert } from '@/lib/hardline-import';
 import { hydrateImportedJobs } from '@/lib/job-hydration';
 import { canonicalJobUrl, jobFingerprintKey } from '../../supabase/functions/_shared/job-fingerprint';
+import { isLikelyListingJob } from '../../supabase/functions/_shared/search-ranking';
 import { scrapeJobUrlWithReaderFallback } from '@/lib/api/firecrawl';
 import {
   Search, Globe, Linkedin, Loader2, MapPin, Building2,
@@ -72,6 +73,7 @@ const JobSearchHub = ({ onJobsAdded, onOpenBulkSearch, onOpenImport }: JobSearch
   // Results state
   const [results, setResults] = useState<FoundJob[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [queryVariants, setQueryVariants] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -119,6 +121,7 @@ const JobSearchHub = ({ onJobsAdded, onOpenBulkSearch, onOpenImport }: JobSearch
     setScraping(true);
     setUrlResults([]);
     setUrlSelected(new Set());
+    setQueryVariants([]);
 
     try {
       const data = await scrapeJobUrlWithReaderFallback(normalizedUrl, { userId: user?.id ?? null });
@@ -156,33 +159,32 @@ const JobSearchHub = ({ onJobsAdded, onOpenBulkSearch, onOpenImport }: JobSearch
     setSearching(true);
     setResults([]);
     setSelected(new Set());
+    setQueryVariants([]);
 
     try {
-      const searchQuery = country ? `${query.trim()} ${country}` : query.trim();
       const { data, error } = await supabase.functions.invoke('search-jobs', {
-        body: { query: searchQuery, limit: 15, country: country || undefined },
+        body: { query: query.trim(), limit: 15, country: country || undefined },
       });
 
       if (error) {
         toast({ title: 'Search failed', description: error.message, variant: 'destructive' });
       } else if (data?.jobs?.length > 0) {
-        // Filter out garbage entries (search result pages, not actual jobs)
-        const validJobs = data.jobs.filter((j: FoundJob) => {
-          const title = j.title.toLowerCase();
-          const company = j.company.toLowerCase();
-          // Reject entries that are clearly search result pages
-          if (title.match(/^\d+[\+,]?\s*(jobs?|results?|vacancies)/i)) return false;
-          if (title.includes('job search') || title.includes('jobs in ')) return false;
-          if (company === 'linkedin' || company === 'unknown company' || company === 'glassdoor' || company === 'indeed') return false;
-          if (company.includes('vacancies')) return false;
-          if (j.apply_url?.includes('/jobs/search') || j.apply_url?.includes('/jobs/collections')) return false;
-          return true;
-        });
+        const variants: string[] = Array.isArray(data.query_variants)
+          ? data.query_variants.filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0)
+          : [];
+        setQueryVariants(variants);
+        // The server already drops listing pages; keep a title guard for the UI.
+        const validJobs = (data.jobs as FoundJob[]).filter((job) => Boolean(job.title?.trim()) && !isLikelyListingJob(job));
 
         if (validJobs.length > 0) {
           setResults(validJobs);
           setSelected(new Set(validJobs.map((_: any, i: number) => i)));
-          toast({ title: `Found ${validJobs.length} jobs`, description: 'Review and select which to import.' });
+          toast({
+            title: `Found ${validJobs.length} jobs`,
+            description: variants.length > 1
+              ? `Ranked by relevance and freshness across ${variants.length} search variations.`
+              : 'Ranked by relevance and freshness.',
+          });
         } else {
           toast({ title: 'No valid jobs found', description: 'The search returned pages, not actual job listings. Try being more specific.' });
         }
@@ -428,6 +430,12 @@ const JobSearchHub = ({ onJobsAdded, onOpenBulkSearch, onOpenImport }: JobSearch
                   {currentSelected.size === currentResults.length ? 'Deselect All' : 'Select All'}
                 </Button>
               </div>
+
+              {activeTab === 'search' && queryVariants.length > 1 && (
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  Searched: {queryVariants.join(' · ')}
+                </p>
+              )}
 
               <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
                 {currentResults.map((job, idx) => (
