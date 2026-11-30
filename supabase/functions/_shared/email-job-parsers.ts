@@ -28,6 +28,8 @@ export interface ParsedEmailJob {
   apply_url: string;
   posted_hint: string;
   source_platform: string;
+  /** Short teaser from the alert email, used as the description when present. */
+  snippet?: string;
 }
 
 export interface ParsedDigest {
@@ -396,9 +398,27 @@ export function parseIndeedAlert(text: string, html = ""): ParsedEmailJob[] {
       apply_url: canonicalIndeedUrl(rawLink),
       posted_hint: "",
       source_platform: "indeed",
+      snippet: indeedSnippet(lines, i),
     });
   }
   return jobs;
+}
+
+/**
+ * The teaser paragraph between "Company - City" and the job link: skip salary,
+ * "Easily apply", date lines and the next job's title, keep the longest prose.
+ */
+function indeedSnippet(lines: string[], companyIndex: number): string {
+  let snippet = "";
+  for (let j = companyIndex + 1; j < Math.min(lines.length, companyIndex + 8); j++) {
+    const line = lines[j];
+    if (!line) continue;
+    if (/^https?:\/\//i.test(line)) break;
+    if (/^(easily apply|just posted|today|yesterday|\d+\s+(day|hour|minute)s? ago)$/i.test(line)) continue;
+    if (/^(qar|aed|sar|usd|egp)\b/i.test(line) || /\ba month$|\ba year$/i.test(line)) continue;
+    if (line.length > snippet.length && line.length >= 25) snippet = line;
+  }
+  return snippet;
 }
 
 /** Indeed click-tracking URL -> stable viewjob URL (the tracking id is jk). */

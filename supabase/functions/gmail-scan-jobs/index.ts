@@ -292,7 +292,7 @@ Deno.serve(async (req) => {
           apply_url: job.apply_url,
           source_url: job.apply_url,
           source_platform: `email:${job.source_platform === "email" ? senderDomain(message.from) : job.source_platform}`,
-          description: job.experience ? `Experience: ${job.experience}` : "",
+          description: job.snippet || (job.experience ? `Experience: ${job.experience}` : ""),
           raw_data: {
             source: "gmail",
             parser,
