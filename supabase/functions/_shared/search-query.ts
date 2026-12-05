@@ -62,6 +62,14 @@ const RELATED_ROLE_GROUPS: Array<{ pattern: RegExp; titles: string[] }> = [
     titles: ["hr specialist", "hr manager", "recruiter", "talent acquisition specialist", "human resources officer"],
   },
   {
+    pattern: /\b(customer service|customer support|call cent\w*)\b/i,
+    titles: ["customer service officer", "customer service agent", "customer service representative", "customer service executive", "customer support specialist"],
+  },
+  {
+    pattern: /\b(office|administrative) (administrator|admin|officer|manager|assistant)\b/i,
+    titles: ["office administrator", "office admin", "administrative officer", "admin officer", "office coordinator", "administrative assistant"],
+  },
+  {
     pattern: /\b(sales|business development|account manager)\b/i,
     titles: ["sales executive", "sales representative", "business development manager", "account manager", "sales manager"],
   },
@@ -179,6 +187,59 @@ export function expandRelatedTitles(query: string, limit = 6): string[] {
   return [...related].slice(0, limit);
 }
 
+/** Board-friendly abbreviations for common office titles (admin, accounting, front desk). */
+export function expandRoleAbbreviations(query: string): string[] {
+  const normalized = normalizeMultilingualText(query);
+  if (!normalized) return [];
+  const variants: string[] = [];
+  if (/\badministrative\b/.test(normalized)) {
+    variants.push(normalized.replace(/\badministrative\b/g, "admin"));
+  }
+  if (/\baccounts\b/.test(normalized)) {
+    variants.push(normalized.replace(/\baccounts\b/g, "accounting"));
+  }
+  if (/\breceptionist\b/.test(normalized)) {
+    variants.push(normalized.replace(/\breceptionist\b/g, "front desk"));
+  }
+  return [...new Set(variants)].filter((variant) => variant !== normalized);
+}
+
+const BOARD_DOMAIN_KEYWORDS: Array<{ pattern: RegExp; keywords: string[] }> = [
+  { pattern: /\b(administrative|administration|office|executive assistant|reception\w*|secretary|front desk)\b/, keywords: ["admin", "office"] },
+  { pattern: /\b(finance|financial|account\w*|treasury|payroll|receivable|audit\w*|budget\w*)\b/, keywords: ["finance", "accounting"] },
+  { pattern: /\b(hr|human resources|recruit\w*|talent)\b/, keywords: ["hr", "recruitment"] },
+  { pattern: /\b(sales|commercial|business development)\b/, keywords: ["sales", "commercial"] },
+  { pattern: /\b(customer service|customer support|call cent\w*)\b/, keywords: ["customer service"] },
+  { pattern: /\b(marketing|communication)\b/, keywords: ["marketing"] },
+];
+
+const BOARD_HEAD_WORDS = new Set([
+  "assistant", "officer", "coordinator", "analyst", "executive", "administrator",
+  "manager", "receptionist", "specialist", "secretary", "clerk",
+]);
+
+/**
+ * Broader keywords used only for discovery on literal keyword boards.
+ * Final relevance still scores results against the full title variants, so a
+ * broad "assistant" query cannot admit a dental-assistant listing.
+ */
+export function expandBoardKeywords(query: string, limit = 4): string[] {
+  const core = cleanSearchQuery(query) || String(query || "").trim();
+  const normalized = normalizeMultilingualText(core);
+  if (!normalized) return [];
+  const keywords = new Set<string>(expandRoleAbbreviations(normalized));
+  for (const group of BOARD_DOMAIN_KEYWORDS) {
+    if (group.pattern.test(normalized)) {
+      group.keywords.forEach((keyword) => keywords.add(keyword));
+    }
+  }
+  const tokens = normalized.split(" ").filter(Boolean);
+  const head = tokens[tokens.length - 1];
+  if (head && BOARD_HEAD_WORDS.has(head)) keywords.add(head);
+  keywords.delete(normalized);
+  return [...keywords].slice(0, Math.max(0, limit));
+}
+
 /**
  * Build the keyword set sent to external boards.
  * Priority: cleaned query / Arabic translation, then related titles, then
@@ -212,6 +273,7 @@ export function buildSearchQueryPlan(
   baseVariants.forEach((variant, index) => {
     add(variant, variant === core ? 100 : 90 - index);
   });
+  expandRoleAbbreviations(core).forEach((variant, index) => add(variant, 88 - index));
   // The boards title HR roles both ways; "HR" alone must also reach
   // "Human Resources Manager" listings that never contain the acronym.
   const expandedAcronym = core.replace(/\bhr\b/i, "human resources").toLowerCase();

@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const {
       query,
-      limit = 50,
+      limit = 60,
       country,
       sources,  // optional: { linkedin, naukrigulf, gulftalent, indeed, bayt } booleans
     } = body;
@@ -85,7 +85,7 @@ Deno.serve(async (req) => {
       keywords: searchKeywords,
       location,
       limit: Math.min(limit, 100),
-      perSourceLimit: 25,
+      perSourceLimit: 40,
       // Omitting `sources` lets searchAllSources apply its own defaults, which
       // keep the datacenter-blocked boards (Indeed, Bayt) switched off.
       sources: sources || undefined,

@@ -167,7 +167,7 @@ const BulkSearchDialog = ({ open, onOpenChange, onJobsAdded }: BulkSearchDialogP
       const { data, error } = await supabase.functions.invoke('search-jobs', {
         body: {
           query: searchQuery,
-          limit: 15,
+          limit: 50,
           country: effectiveCountry || undefined,
           sources: explicitSources,
         },
@@ -208,7 +208,7 @@ const BulkSearchDialog = ({ open, onOpenChange, onJobsAdded }: BulkSearchDialogP
         const { data } = await supabase.functions.invoke('search-jobs', {
           body: {
             query: searchQ,
-            limit: 10,
+            limit: 25,
             country: effectiveCountry || undefined,
             sources: explicitSources,
           },

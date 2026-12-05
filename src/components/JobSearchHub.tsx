@@ -163,7 +163,7 @@ const JobSearchHub = ({ onJobsAdded, onOpenBulkSearch, onOpenImport }: JobSearch
 
     try {
       const { data, error } = await supabase.functions.invoke('search-jobs', {
-        body: { query: query.trim(), limit: 15, country: country || undefined },
+        body: { query: query.trim(), limit: 50, country: country || undefined },
       });
 
       if (error) {

@@ -17,6 +17,8 @@ export type LinkedInProfileSearchOptions = LinkedInSearchInput & {
   profile?: LinkedInProfileContext | null;
   minRelevantJobs?: number;
   relevanceThreshold?: number;
+  /** Result pages fetched per seed; LinkedIn's guest API returns 10 per page. */
+  pages?: number;
 };
 
 type RankedLinkedInJob = {
@@ -307,17 +309,34 @@ export async function fetchProfileAwareLinkedInSearch(
   const directLimit = Math.max(1, Number(input.limit || 25));
   const minRelevantJobs = Math.max(1, Number(input.minRelevantJobs || 3));
   const relevanceThreshold = Math.max(0, Number(input.relevanceThreshold || 25));
+  const pagesPerSeed = Math.max(1, Math.min(5, Number(input.pages || 1)));
 
-  const searchWithSeed = async (seed: string, location: string | undefined) => {
-    const snippets = await fetchLinkedInSearch({
-      keywords: seed,
-      location,
-      limit: directLimit,
-      pageNum: input.pageNum,
-      postedWithin: input.postedWithin,
-      remotePreference: input.remotePreference,
-    });
-    return normalizeLinkedInSnippets(snippets);
+  const searchWithSeed = async (
+    seed: string,
+    location: string | undefined,
+    pages = pagesPerSeed,
+  ) => {
+    const snippets: LinkedInJobSnippet[] = [];
+    for (let page = 0; page < pages; page += 1) {
+      try {
+        const pageSnippets = await fetchLinkedInSearch({
+          keywords: seed,
+          location,
+          limit: directLimit,
+          pageNum: (input.pageNum || 0) + page,
+          postedWithin: input.postedWithin,
+          remotePreference: input.remotePreference,
+        });
+        snippets.push(...pageSnippets);
+        if (pageSnippets.length === 0) break;
+      } catch (err) {
+        // Keep earlier pages when a later page is rate-limited or fails.
+        if (page === 0) throw err;
+        break;
+      }
+      if (page + 1 < pages) await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return dedupeJobsByIdentity(normalizeLinkedInSnippets(snippets));
   };
 
   const directJobs = await searchWithSeed(input.keywords, locations[0] || input.location);
@@ -343,7 +362,7 @@ export async function fetchProfileAwareLinkedInSearch(
 
   for (const seed of seeds) {
     for (const location of locations.length > 0 ? locations : ['']) {
-      const jobs = await searchWithSeed(seed, location || undefined);
+      const jobs = await searchWithSeed(seed, location || undefined, 1);
       const ranked = rankLinkedInJobsByProfile(jobs, profile);
       const topScore = ranked[0]?.score ?? 0;
 

@@ -4,7 +4,9 @@ import {
   buildSearchQueryPlan,
   cleanSearchQuery,
   correctRoleTypos,
+  expandBoardKeywords,
   expandRelatedTitles,
+  expandRoleAbbreviations,
 } from '../../supabase/functions/_shared/search-query.ts';
 import {
   computeSearchRank,
@@ -90,6 +92,24 @@ describe('search query understanding', () => {
     const variants = buildLinkedInSearchVariants({ keywords: 'personal trainer' });
     expect(variants).toContain('personal trainer');
     expect(variants).toContain('fitness instructor');
+  });
+
+  it('adds board-friendly abbreviations to the query plan', () => {
+    expect(expandRoleAbbreviations('administrative assistant')).toEqual(['admin assistant']);
+    expect(expandRoleAbbreviations('accounts assistant')).toEqual(['accounting assistant']);
+    expect(buildSearchQueryPlan('Administrative Assistant', { limit: 6 }).variants)
+      .toContain('admin assistant');
+  });
+
+  it('broadens board discovery without loosening final relevance', () => {
+    const boardKeywords = expandBoardKeywords('Administrative Assistant');
+    expect(boardKeywords).toContain('admin assistant');
+    expect(boardKeywords).toContain('office');
+    expect(boardKeywords).toContain('assistant');
+
+    const relevanceVariants = buildSearchQueryPlan('Administrative Assistant', { limit: 6 }).variants;
+    expect(relevanceVariants).not.toContain('assistant');
+    expect(scoreJobSearchRelevance({ title: 'Dental Assistant' }, 'administrative assistant').matched).toBe(false);
   });
 });
 

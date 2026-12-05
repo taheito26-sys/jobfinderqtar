@@ -6,7 +6,7 @@
  * fails, the others still return results.
  *
  * Profile awareness:
- *   - All sources (not just LinkedIn) expand the keyword into up to 3 title
+ *   - All sources (not just LinkedIn) expand the keyword into up to 4 title
  *     variants derived from the user's profile (desired titles + headline).
  *   - All sources score every result against the profile using
  *     scoreLinkedInJobAgainstProfile (a generic scorer over title/company/
@@ -32,8 +32,8 @@ import { searchTanqeeb } from "./tanqeeb-search.ts";
 import { canonicalJobUrl, jobFingerprintKey, normalizeCompanyForFingerprint, normalizeTitleForFingerprint } from "./job-fingerprint.ts";
 import { normalizeSalary } from "./salary-normalizer.ts";
 import { normalizeJobDates } from "./date-normalizer.ts";
-import { queryVariants } from "./job-synonyms.ts";
-import { buildSearchQueryPlan } from "./search-query.ts";
+import { normalizeMultilingualText, queryVariants } from "./job-synonyms.ts";
+import { buildSearchQueryPlan, expandBoardKeywords } from "./search-query.ts";
 import { isLikelyListingJob, rankSearchJobs } from "./search-ranking.ts";
 import { scoreJobSearchRelevance } from "./search-relevance.ts";
 
@@ -65,6 +65,8 @@ export interface MultiSourceJob {
   seniority_level: string;
   normalization_status: "valid" | "incomplete";
   relevance_score?: number;
+  /** Score against every title on the candidate's profile. */
+  profile_relevance_score?: number;
   salary_min?: number | null;
   salary_max?: number | null;
   salary_currency?: string | null;
@@ -76,10 +78,40 @@ export interface MultiSourceJob {
   raw_data?: any;
 }
 
-const EXTERNAL_VARIANT_LIMIT = 3;          // variants per external source
+const EXTERNAL_VARIANT_LIMIT = 4;          // title variants used for scoring
+const BOARD_VARIANT_LIMIT = 6;             // broader discovery keywords per board
 const EXTERNAL_RELEVANCE_THRESHOLD = 20;   // min score to keep when profile exists
 const EXTERNAL_NEARBY_WINDOW = 15;         // allow adjacent roles just below the main threshold
 const EXTERNAL_NEARBY_LIMIT = 5;           // cap the extra nearby results we retain
+const PROFILE_TITLE_STOPWORDS = new Set(["senior", "junior", "lead", "chief", "head", "sr", "jr"]);
+
+/**
+ * Title-only match against the candidate's desired titles. Unlike the full
+ * profile score, this ignores location, skills and broad role families, so an
+ * unrelated "HSE Manager" cannot ride the "manager" family into the results.
+ */
+function profileTitleCoverage(title: string, desiredTitles: string[]): number {
+  const jobTitle = normalizeMultilingualText(title);
+  if (!jobTitle) return 0;
+  let best = 0;
+  for (const desired of desiredTitles) {
+    const target = normalizeMultilingualText(desired);
+    if (!target) continue;
+    if (jobTitle === target || jobTitle.includes(target) || target.includes(jobTitle)) {
+      best = Math.max(best, 100);
+      continue;
+    }
+    const tokens = target.split(" ").filter((token) => token.length >= 2 && !PROFILE_TITLE_STOPWORDS.has(token));
+    if (tokens.length === 0) continue;
+    const jobTokens = jobTitle.split(" ");
+    const hits = tokens.filter((token) => jobTokens.some((word) => word === token || word.startsWith(token))).length;
+    // Partial coverage lets a "Business Development Manager" ride a
+    // "Business Development Assistant" search. Require every title word
+    // instead; genuine variants are already covered by the query plan.
+    best = Math.max(best, hits === tokens.length ? 60 : 0);
+  }
+  return best;
+}
 
 function cleanUrl(url: string): string {
   if (!url) return "";
@@ -195,7 +227,9 @@ async function fetchLinkedIn(
   limit: number,
   profile?: LinkedInProfileContext | null
 ): Promise<MultiSourceJob[]> {
-  const { jobs } = await fetchProfileAwareLinkedInSearch({ keywords, location, limit, profile });
+  const { jobs } = await fetchProfileAwareLinkedInSearch({ keywords, location, limit, profile, pages: 5 });
+  // Kept here rather than in the caller so every LinkedIn search collects
+  // several guest-API pages instead of only the first ten cards.
   return jobs.map((job) => {
     const dates = normalizeJobDates({
       source_created_at: (job as any).source_created_at,
@@ -353,6 +387,12 @@ export async function searchAllSources(
 
   const profileApplied = !!profile;
   const externalVariants = buildExternalVariants(keywords, profile, location);
+  // Naukrigulf is a literal keyword engine: full multi-word titles often match
+  // only a handful of ads, while its broader role keywords surface many more
+  // relevant listings. Final relevance still scores against externalVariants.
+  const boardVariants = [
+    ...new Set([...externalVariants, ...expandBoardKeywords(keywords, 4)]),
+  ].slice(0, BOARD_VARIANT_LIMIT);
   console.log(
     `[MultiSource] Searching "${keywords}" | location="${location}" | profile=${profileApplied} | sources=${JSON.stringify(sources)}`
   );
@@ -363,12 +403,12 @@ export async function searchAllSources(
   const queueExternal = (
     source: JobSource,
     search: (variant: string, perVariant: number) => Promise<ExternalSourceJob[]>,
-    opts: { maxVariants?: number; timeoutMs?: number } = {}
+    opts: { maxVariants?: number; timeoutMs?: number; variants?: string[] } = {}
   ) => {
     if (!isEnabled(source)) return;
     fetches.push(
       withTimeout(
-        fetchExternalSource(source, search, externalVariants, perSourceLimit, profile, opts.maxVariants),
+        fetchExternalSource(source, search, opts.variants || externalVariants, perSourceLimit, profile, opts.maxVariants),
         source,
         opts.timeoutMs
       ).then((jobs) => ({ source, jobs }))
@@ -382,8 +422,10 @@ export async function searchAllSources(
       )
     );
   }
-  queueExternal("naukrigulf", (variant, perVariant) =>
-    searchNaukrigulf(variant, location, perVariant)
+  queueExternal(
+    "naukrigulf",
+    (variant) => searchNaukrigulf(variant, location, 25),
+    { variants: boardVariants, maxVariants: boardVariants.length, timeoutMs: 20_000 },
   );
   queueExternal("gulftalent", (variant, perVariant) => searchGulfTalent(variant, perVariant));
   // Local Qatari boards. Qatar Living is server-rendered and reliable; Tanqeeb
@@ -438,7 +480,20 @@ export async function searchAllSources(
         const relevance = scoreJobSearchRelevance(job, variant);
         if (relevance.matched && relevance.score > bestScore) bestScore = relevance.score;
       }
-      return { ...job, query_relevance_score: bestScore };
+      // A profile-wide search often surfaces a strong match for another
+      // desired title (e.g. "Financial Analyst" during a "Finance Officer"
+      // search). Keep those, but rank them below direct query matches and
+      // require near-exact title coverage against a saved desired title.
+      const profileScore = profile ? scoreLinkedInJobAgainstProfile(job, profile) : 0;
+      const titleCoverage = profile ? profileTitleCoverage(job.title, profile.desiredTitles) : 0;
+      const fallbackScore = bestScore === 0 && titleCoverage >= 40
+        ? Math.round(titleCoverage * 0.6)
+        : 0;
+      return {
+        ...job,
+        query_relevance_score: bestScore || fallbackScore,
+        profile_relevance_score: profileScore,
+      };
     })
     .filter((job) => job.query_relevance_score > 0);
   console.log(`[MultiSource] Query-relevant jobs: ${queryScoredJobs.length}/${allJobs.length}`);
