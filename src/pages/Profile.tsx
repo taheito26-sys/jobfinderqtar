@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import PageHeader from '@/components/PageHeader';
@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, X, Save, Briefcase, GraduationCap, Award, Star, Pencil, Trash2, Zap, FileText, Loader2, Sparkles, Linkedin, RotateCcw } from 'lucide-react';
+import { Plus, X, Save, Briefcase, GraduationCap, Award, Star, Pencil, Trash2, Zap, FileText, Loader2, Sparkles, Linkedin, RotateCcw, Camera } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import EmptyState from '@/components/EmptyState';
@@ -23,6 +23,7 @@ import { syncCandidateProfile } from '@/lib/candidate-profile-sync';
 import { getSupabaseFunctionErrorMessage } from '@/lib/supabase-function-errors';
 
 interface ProfileData {
+  photo_url: string;
   full_name: string;
   headline: string;
   summary: string;
@@ -49,6 +50,7 @@ const Profile = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [profile, setProfile] = useState<ProfileData>({
+    photo_url: '',
     full_name: '', headline: '', summary: '', location: '', country: '',
     visa_status: '', work_authorization: '', remote_preference: 'flexible',
     desired_salary_min: 0, desired_salary_max: 0, desired_salary_currency: 'USD',
@@ -81,6 +83,8 @@ const Profile = () => {
   const [linkedinText, setLinkedinText] = useState('');
   const [importingLinkedin, setImportingLinkedin] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const clearProfile = async () => {
     if (!user) return;
@@ -99,8 +103,10 @@ const Profile = () => {
         supabase.from('education_history').delete().eq('user_id', user.id),
         supabase.from('certifications').delete().eq('user_id', user.id),
         supabase.from('proof_points').delete().eq('user_id', user.id),
+        supabase.from('user_preferences').delete().eq('user_id', user.id).eq('key', 'profile_photo_url'),
       ]);
       setProfile({
+        photo_url: '',
         full_name: '', headline: '', summary: '', location: '', country: '',
         visa_status: '', work_authorization: '', remote_preference: 'flexible',
         desired_salary_min: 0, desired_salary_max: 0, desired_salary_currency: 'USD',
@@ -117,6 +123,77 @@ const Profile = () => {
       toast({ title: 'Clear failed', description: err.message, variant: 'destructive' });
     }
     setClearing(false);
+  };
+
+  const handlePhotoSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !user) return;
+    if (!file.type.startsWith('image/')) {
+      toast({ title: 'Invalid file', description: 'Please choose an image file.', variant: 'destructive' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast({ title: 'Photo too large', description: 'Please choose an image under 5 MB.', variant: 'destructive' });
+      return;
+    }
+
+    setUploadingPhoto(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = dataUrl;
+      });
+
+      // Resize and normalise to JPEG so the PDF/DOCX generators can embed it directly.
+      const maxDimension = 800;
+      const scale = Math.min(1, maxDimension / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Could not process this image');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      const photoUrl = canvas.toDataURL('image/jpeg', 0.88);
+      const { error } = await supabase.from('user_preferences').upsert(
+        { user_id: user.id, key: 'profile_photo_url', value: photoUrl },
+        { onConflict: 'user_id,key' },
+      );
+      if (error) throw error;
+
+      setProfile(prev => ({ ...prev, photo_url: photoUrl }));
+      toast({ title: 'Photo uploaded', description: 'Your photo will appear on tailored CVs.' });
+    } catch (err: any) {
+      toast({ title: 'Photo upload failed', description: err?.message || 'Please try again.', variant: 'destructive' });
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const removePhoto = async () => {
+    if (!user) return;
+    setUploadingPhoto(true);
+    try {
+      const { error } = await supabase.from('user_preferences').delete().eq('user_id', user.id).eq('key', 'profile_photo_url');
+      if (error) throw error;
+      setProfile(prev => ({ ...prev, photo_url: '' }));
+      toast({ title: 'Photo removed' });
+    } catch (err: any) {
+      toast({ title: 'Could not remove photo', description: err?.message || 'Please try again.', variant: 'destructive' });
+    } finally {
+      setUploadingPhoto(false);
+    }
   };
 
   const importFromLinkedin = async () => {
@@ -315,17 +392,21 @@ const Profile = () => {
   useEffect(() => {
     if (!user) return;
     const load = async () => {
-      const [profileRes, skillsRes, empRes, eduRes, certRes, proofRes] = await Promise.all([
+      const [profileRes, skillsRes, empRes, eduRes, certRes, proofRes, photoRes] = await Promise.all([
         supabase.from('profiles_v2').select('*').eq('user_id', user.id).maybeSingle(),
         supabase.from('profile_skills').select('*').eq('user_id', user.id).order('is_primary', { ascending: false }),
         supabase.from('employment_history').select('*').eq('user_id', user.id).order('start_date', { ascending: false }),
         supabase.from('education_history').select('*').eq('user_id', user.id).order('start_date', { ascending: false }),
         supabase.from('certifications').select('*').eq('user_id', user.id).order('issue_date', { ascending: false }),
         supabase.from('proof_points').select('*').eq('user_id', user.id).order('created_at', { ascending: false }),
+        supabase.from('user_preferences').select('value').eq('user_id', user.id).eq('key', 'profile_photo_url').maybeSingle(),
       ]);
+      const photoUrl = photoRes.data?.value || '';
       if (profileRes.data) {
         const p = profileRes.data as any;
-        setProfile({ ...p, desired_titles: Array.isArray(p.desired_titles) ? p.desired_titles : [] });
+        setProfile({ ...p, photo_url: photoUrl, desired_titles: Array.isArray(p.desired_titles) ? p.desired_titles : [] });
+      } else if (photoUrl) {
+        setProfile(prev => ({ ...prev, photo_url: photoUrl }));
       }
       setSkills(skillsRes.data ?? []);
       setEmployment(empRes.data ?? []);
@@ -340,8 +421,10 @@ const Profile = () => {
   const saveProfile = async () => {
     if (!user) return;
     setSaving(true);
+    const profileFields: any = { ...profile };
+    delete profileFields.photo_url;
     const [{ error }, candidateResult] = await Promise.all([
-      supabase.from('profiles_v2').upsert({ user_id: user.id, ...profile }, { onConflict: 'user_id' }),
+      supabase.from('profiles_v2').upsert({ user_id: user.id, ...profileFields }, { onConflict: 'user_id' }),
       syncCandidateProfile(user.id, profile, skills, proofPoints),
     ]);
     if (error || candidateResult.error) {
@@ -449,12 +532,39 @@ const Profile = () => {
         <TabsContent value="personal" className="space-y-4">
           <Card>
             <CardHeader><CardTitle className="text-base">Basic Information</CardTitle></CardHeader>
-            <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2"><Label>Full Name</Label><Input value={profile.full_name} onChange={e => updateField('full_name', e.target.value)} /></div>
-              <div className="space-y-2"><Label>Headline</Label><Input value={profile.headline} onChange={e => updateField('headline', e.target.value)} placeholder="e.g. Senior Software Engineer" /></div>
-              <div className="space-y-2 md:col-span-2"><Label>Professional Summary</Label><Textarea value={profile.summary} onChange={e => updateField('summary', e.target.value)} rows={4} /></div>
-              <div className="space-y-2"><Label>Email</Label><Input value={profile.email} onChange={e => updateField('email', e.target.value)} type="email" /></div>
-              <div className="space-y-2"><Label>Phone</Label><Input value={profile.phone} onChange={e => updateField('phone', e.target.value)} /></div>
+            <CardContent className="space-y-6">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                <div className="h-24 w-24 shrink-0 rounded-full overflow-hidden border-2 border-border bg-muted flex items-center justify-center">
+                  {profile.photo_url ? (
+                    <img src={profile.photo_url} alt="Profile" className="h-full w-full object-cover" />
+                  ) : (
+                    <Camera className="h-8 w-8 text-muted-foreground" />
+                  )}
+                </div>
+                <div>
+                  <p className="font-medium">Profile photo</p>
+                  <p className="text-xs text-muted-foreground mb-2">Included on tailored CVs. JPEG or PNG, up to 5 MB.</p>
+                  <input ref={photoInputRef} type="file" accept="image/*" className="hidden" onChange={handlePhotoSelected} />
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="outline" onClick={() => photoInputRef.current?.click()} disabled={uploadingPhoto}>
+                      {uploadingPhoto ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Camera className="w-4 h-4 mr-2" />}
+                      {profile.photo_url ? 'Change photo' : 'Upload photo'}
+                    </Button>
+                    {profile.photo_url && (
+                      <Button size="sm" variant="ghost" className="text-destructive" onClick={removePhoto} disabled={uploadingPhoto}>
+                        <Trash2 className="w-4 h-4 mr-2" />Remove
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2"><Label>Full Name</Label><Input value={profile.full_name} onChange={e => updateField('full_name', e.target.value)} /></div>
+                <div className="space-y-2"><Label>Headline</Label><Input value={profile.headline} onChange={e => updateField('headline', e.target.value)} placeholder="e.g. Senior Software Engineer" /></div>
+                <div className="space-y-2 md:col-span-2"><Label>Professional Summary</Label><Textarea value={profile.summary} onChange={e => updateField('summary', e.target.value)} rows={4} /></div>
+                <div className="space-y-2"><Label>Email</Label><Input value={profile.email} onChange={e => updateField('email', e.target.value)} type="email" /></div>
+                <div className="space-y-2"><Label>Phone</Label><Input value={profile.phone} onChange={e => updateField('phone', e.target.value)} /></div>
+              </div>
             </CardContent>
           </Card>
           <Card>

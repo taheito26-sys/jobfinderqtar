@@ -23,6 +23,7 @@ const TailoringReview = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [documents, setDocuments] = useState<any[]>([]);
+  const [photoUrl, setPhotoUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<any>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -38,6 +39,8 @@ const TailoringReview = () => {
     supabase.from('tailored_documents').select('*, jobs(id, title, company)').eq('user_id', user.id)
       .order('created_at', { ascending: false })
       .then(({ data }) => { setDocuments(data ?? []); setLoading(false); });
+    supabase.from('user_preferences').select('value').eq('user_id', user.id).eq('key', 'profile_photo_url').maybeSingle()
+      .then(({ data }) => setPhotoUrl(data?.value || ''));
   }, [user]);
 
   const filtered = documents
@@ -449,7 +452,7 @@ const TailoringReview = () => {
                   <Card>
                     <CardHeader><CardTitle className="text-sm text-primary">Tailored</CardTitle></CardHeader>
                     <CardContent>
-                      <TailoredCVView content={selected.content} />
+                      <TailoredCVView content={selected.content} photoUrl={photoUrl} />
                     </CardContent>
                   </Card>
                 </div>
@@ -508,12 +511,21 @@ const CoverLetterView = ({ content }: { content: any }) => {
   );
 };
 
-const TailoredCVView = ({ content }: { content: any }) => {
+const TailoredCVView = ({ content, photoUrl }: { content: any; photoUrl?: string }) => {
   if (!content) return null;
 
   if (content.summary || content.experience || content.skills) {
     return (
       <div className="space-y-4 max-h-96 overflow-y-auto">
+        {(photoUrl || content.full_name || content.headline) && (
+          <div className="flex items-center gap-3 pb-3 border-b">
+            {photoUrl && <img src={photoUrl} alt="Candidate" className="w-16 h-16 rounded-full object-cover border" />}
+            <div>
+              {content.full_name && <p className="text-sm font-semibold text-foreground">{content.full_name}</p>}
+              {content.headline && <p className="text-xs text-muted-foreground">{content.headline}</p>}
+            </div>
+          </div>
+        )}
         {content.summary && (
           <div>
             <h4 className="text-xs font-semibold text-muted-foreground uppercase mb-1">Summary</h4>

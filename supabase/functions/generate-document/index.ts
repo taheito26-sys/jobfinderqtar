@@ -7,6 +7,65 @@ const corsHeaders = {
   "Access-Control-Expose-Headers": "Content-Disposition, content-disposition",
 };
 
+interface PhotoData {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+}
+
+function jpegDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 9 < bytes.length) {
+    if (bytes[i] !== 0xff) {
+      i++;
+      continue;
+    }
+    const marker = bytes[i + 1];
+    if (marker === 0xd8 || marker === 0xd9) {
+      i += 2;
+      continue;
+    }
+    const length = (bytes[i + 2] << 8) | bytes[i + 3];
+    const isStartOfFrame =
+      marker >= 0xc0 && marker <= 0xcf &&
+      marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isStartOfFrame) {
+      return {
+        height: (bytes[i + 5] << 8) | bytes[i + 6],
+        width: (bytes[i + 7] << 8) | bytes[i + 8],
+      };
+    }
+    i += 2 + length;
+  }
+  return null;
+}
+
+async function loadProfilePhoto(url?: string | null): Promise<PhotoData | null> {
+  if (!url) return null;
+  try {
+    let bytes: Uint8Array;
+    if (url.startsWith("data:image/jpeg;base64,")) {
+      bytes = Uint8Array.from(atob(url.split(",")[1]), (c) => c.charCodeAt(0));
+    } else {
+      const response = await fetch(url);
+      if (!response.ok) return null;
+      bytes = new Uint8Array(await response.arrayBuffer());
+    }
+    const dimensions = jpegDimensions(bytes);
+    if (!dimensions) return null;
+    return { bytes, ...dimensions };
+  } catch {
+    return null;
+  }
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let hex = "";
+  for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, "0");
+  return hex;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
@@ -44,11 +103,20 @@ serve(async (req) => {
       doc = tailoredDoc;
     }
 
-    const { data: dbProfile } = await supabase
-      .from("profiles_v2")
-      .select("full_name, email, phone, linkedin_url, location")
-      .eq("user_id", user.id)
-      .single();
+    const [{ data: dbProfile }, { data: photoPref }] = await Promise.all([
+      supabase
+        .from("profiles_v2")
+        .select("full_name, email, phone, linkedin_url, location")
+        .eq("user_id", user.id)
+        .single(),
+      supabase
+        .from("user_preferences")
+        .select("value")
+        .eq("user_id", user.id)
+        .eq("key", "profile_photo_url")
+        .maybeSingle(),
+    ]);
+    const photo = await loadProfilePhoto(photoPref?.value);
 
     const rawContent = doc.content as any;
     const isCoverLetter = doc.document_type === "cover_letter";
@@ -111,11 +179,11 @@ serve(async (req) => {
     let fileName: string;
 
     if (format === "pdf") {
-      fileBuffer = generatePDF(content, isCoverLetter, candidateName, profile, jobTitle, company, template);
+      fileBuffer = generatePDF(content, isCoverLetter, candidateName, profile, jobTitle, company, template, photo);
       mimeType = "application/pdf";
       fileName = `${filePrefix}.pdf`;
     } else {
-      fileBuffer = generateDOCX(content, isCoverLetter, candidateName, profile, jobTitle, company, template);
+      fileBuffer = generateDOCX(content, isCoverLetter, candidateName, profile, jobTitle, company, template, photo);
       mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
       fileName = `${filePrefix}.docx`;
     }
@@ -300,7 +368,8 @@ function generatePDF(
   profile: any,
   jobTitle: string,
   company: string,
-  template: string
+  template: string,
+  photo: PhotoData | null = null
 ): Uint8Array {
   const style = getStyle(template);
   const pageWidth = 595.28;
@@ -360,15 +429,17 @@ function generatePDF(
     }
   } else {
     // CV
-    lines.push({ text: name, bold: true, size: style.nameSize });
-    if (content?.headline) lines.push({ text: content.headline, size: style.bodySize + 2 });
+    const photoIndent = photo ? 80 : 0;
+    lines.push({ text: name, bold: true, size: style.nameSize, indent: photoIndent });
+    if (content?.headline) lines.push({ text: content.headline, size: style.bodySize + 2, indent: photoIndent });
     const contactParts: string[] = [];
     if (profile?.location) contactParts.push(profile.location);
     if (profile?.phone) contactParts.push(profile.phone);
     if (profile?.email) contactParts.push(profile.email);
     if (profile?.linkedin_url) contactParts.push(profile.linkedin_url);
-    if (contactParts.length) lines.push({ text: contactParts.join("  |  "), size: 9 });
+    if (contactParts.length) lines.push({ text: contactParts.join("  |  "), size: 9, indent: photoIndent });
     addSep();
+    if (photo) lines.push({ text: "", size: style.bodySize * 1.6 });
 
     if (content?.summary) {
       addBlank();
@@ -426,7 +497,7 @@ function generatePDF(
     }
   }
 
-  return buildPDFBytes(lines, pageWidth, pageHeight, margin, style);
+  return buildPDFBytes(lines, pageWidth, pageHeight, margin, style, photo);
 }
 
 function buildPDFBytes(
@@ -434,7 +505,8 @@ function buildPDFBytes(
   pageWidth: number,
   pageHeight: number,
   margin: number,
-  style: TemplateStyle
+  style: TemplateStyle,
+  photo: PhotoData | null = null
 ): Uint8Array {
   // Paginate
   const pages: PdfLine[][] = [];
@@ -484,11 +556,30 @@ function buildPDFBytes(
   addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${style.bodyFont} /Encoding /WinAnsiEncoding >>`);
   addObj(`<< /Type /Font /Subtype /Type1 /BaseFont /${style.headingFont} /Encoding /WinAnsiEncoding >>`);
 
+  let imageObjId = 0;
+  if (photo) {
+    const hex = bytesToHex(photo.bytes);
+    imageObjId = addObj(
+      `<< /Type /XObject /Subtype /Image /Width ${photo.width} /Height ${photo.height} ` +
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /DCTDecode] ` +
+      `/Length ${hex.length + 1} >>\nstream\n${hex}>\nendstream`
+    );
+  }
+
+  const photoWidth = 66;
+  const photoHeight = photo ? (photoWidth * photo.height) / photo.width : 0;
   const pageObjIds: number[] = [];
 
-  for (const pageLines of pages) {
+  for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+    const pageLines = pages[pageIndex];
     let streamContent = "";
     let cy = pageHeight - margin;
+
+    if (photo && pageIndex === 0) {
+      const photoX = margin;
+      const photoY = pageHeight - margin - photoHeight + 6;
+      streamContent += `q\n${photoWidth} 0 0 ${photoHeight} ${photoX} ${photoY} cm\n/Im1 Do\nQ\n`;
+    }
 
     for (const line of pageLines) {
       const lh = (line.size || style.bodySize) * 1.4;
@@ -524,9 +615,10 @@ function buildPDFBytes(
 
     const stream = `q\n${streamContent}Q`;
     const streamObjId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    const imageResources = photo ? ` /XObject << /Im1 ${imageObjId} 0 R >>` : "";
     const pageObjId = addObj(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] ` +
-      `/Contents ${streamObjId} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>`
+      `/Contents ${streamObjId} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${imageResources} >> >>`
     );
     pageObjIds.push(pageObjId);
   }
@@ -555,6 +647,9 @@ function escapePDF(text: string): string {
     .replace(/\\/g, "\\\\")
     .replace(/\(/g, "\\(")
     .replace(/\)/g, "\\)")
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
     // Convert bullet to a simple dash for PDF Type1 font compatibility
     .replace(/\u2022/g, "-");
 }
@@ -568,7 +663,8 @@ function generateDOCX(
   profile: any,
   jobTitle: string,
   company: string,
-  template: string
+  template: string,
+  photo: PhotoData | null = null
 ): Uint8Array {
   const style = getStyle(template);
   const paragraphs: string[] = [];
@@ -595,6 +691,26 @@ function generateDOCX(
     style.headingCase === "upper" ? text.toUpperCase() : text;
 
   const blank = () => paragraphs.push("<w:p/>");
+
+  const addPhoto = (image: PhotoData) => {
+    const cx = 1097280; // 1.2 inches
+    const cy = Math.round((cx * image.height) / image.width);
+    paragraphs.push(
+      `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing>` +
+      `<wp:inline distT="0" distB="0" distL="0" distR="0">` +
+      `<wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>` +
+      `<wp:docPr id="1" name="Profile Photo"/>` +
+      `<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
+      `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
+      `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+      `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+      `<pic:nvPicPr><pic:cNvPr id="1" name="profile.jpg"/><pic:cNvPicPr/></pic:nvPicPr>` +
+      `<pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>` +
+      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+      `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+    );
+  };
 
   if (isCoverLetter) {
     // Name
@@ -633,6 +749,7 @@ function generateDOCX(
     p(name, true, bodySize);
   } else {
     // CV
+    if (photo) addPhoto(photo);
     p(name, true, nameSize, accentHex);
     if (content?.headline) p(content.headline, false, bodySize + 2);
     const contactParts: string[] = [];
@@ -697,14 +814,15 @@ function generateDOCX(
     }
   }
 
-  return buildDOCXBytes(paragraphs);
+  return buildDOCXBytes(paragraphs, photo);
 }
 
-function buildDOCXBytes(paragraphs: string[]): Uint8Array {
+function buildDOCXBytes(paragraphs: string[], photo: PhotoData | null = null): Uint8Array {
   const contentTypesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
+${photo ? '<Default Extension="jpg" ContentType="image/jpeg"/>' : ""}
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 </Types>`;
 
@@ -715,6 +833,7 @@ function buildDOCXBytes(paragraphs: string[]): Uint8Array {
 
   const wordRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${photo ? '<Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/photo.jpg"/>' : ""}
 </Relationships>`;
 
   const documentXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -745,6 +864,10 @@ ${paragraphs.join("\n")}
     { name: "word/_rels/document.xml.rels", data: new TextEncoder().encode(wordRelsXML) },
     { name: "word/document.xml", data: new TextEncoder().encode(documentXML) },
   ];
+
+  if (photo) {
+    files.push({ name: "word/media/photo.jpg", data: photo.bytes });
+  }
 
   return buildZIP(files);
 }
