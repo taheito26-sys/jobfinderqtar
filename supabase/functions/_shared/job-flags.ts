@@ -90,9 +90,14 @@ export function classifyJobUrl(rawUrl?: string | null): { isListing: boolean; re
     if (hasQuery) return listing("gulftalent search query");
   }
 
-  // Naukrigulf: details contain -J<digits>; search pages use /job-search or -jobs-in-.
+  // Naukrigulf: detail URLs end with -jid-<digits> (e.g.
+  // /pharmacist-jobs-in-doha-qatar-in-carencure-group-...-jid-161126501805)
+  // or contain -J<digits>; search pages use /job-search or -jobs-in-.
+  // Detail URLs also contain "-jobs-in-", so this check must run first.
   if (host.includes("naukrigulf.com")) {
-    if (/-j\d{4,}$/.test(path) || /\/job\/[^/]+-j\d+/.test(path)) return { isListing: false };
+    if (/-jid-\d{4,}$/.test(path) || /-j\d{4,}$/.test(path) || /\/job\/[^/]+-j\d+/.test(path)) {
+      return { isListing: false };
+    }
     if (/-jobs-in-|-job-search|\/job-search|^\/jobs\/?$/.test(path)) return listing("naukrigulf listing page");
     if (hasQuery) return listing("naukrigulf search query");
   }

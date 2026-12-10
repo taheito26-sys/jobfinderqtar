@@ -19,6 +19,7 @@ import EducationModal from '@/components/EducationModal';
 import CertificationModal from '@/components/CertificationModal';
 import ProofPointModal from '@/components/ProofPointModal';
 import ProfileStrengthMeter from '@/components/ProfileStrengthMeter';
+import ProfilePhoto from '@/components/ProfilePhoto';
 import { syncCandidateProfile } from '@/lib/candidate-profile-sync';
 import { getSupabaseFunctionErrorMessage } from '@/lib/supabase-function-errors';
 
@@ -530,6 +531,16 @@ const Profile = () => {
         </div>
 
         <TabsContent value="personal" className="space-y-4">
+          <Card>
+            <CardHeader><CardTitle className="text-base">Profile Photo</CardTitle></CardHeader>
+            <CardContent className="flex flex-col sm:flex-row items-center gap-6">
+              <ProfilePhoto size={112} editable />
+              <div className="text-sm text-muted-foreground space-y-1 text-center sm:text-left">
+                <p className="font-medium text-foreground">Your photo appears on your profile and in the app header.</p>
+                <p>Upload a clear headshot so employers recognise you when you share your profile.</p>
+              </div>
+            </CardContent>
+          </Card>
           <Card>
             <CardHeader><CardTitle className="text-base">Basic Information</CardTitle></CardHeader>
             <CardContent className="space-y-6">

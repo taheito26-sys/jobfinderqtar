@@ -4,7 +4,11 @@
  * The jobs board (https://www.qatarliving.com/en/jobs) is a Next.js app but its
  * search results are server-rendered, so no headless browser is needed:
  *
- *   https://www.qatarliving.com/en/jobs/jobs/list?search=<keywords>
+ *   https://www.qatarliving.com/en/jobs/jobs/list?q=<keywords>&limit=<n>
+ *
+ * (The old `search=` parameter now renders an empty client-side shell; `q`
+ * is the parameter the site's own search box writes, `page` paginates and
+ * `limit` sets the page size — 48 returns every result in one response.)
  *
  * Each result card starts with `data-ad-type="job"` and carries:
  *   - data-job-id="<uuid>"
@@ -35,10 +39,34 @@ export interface QatarLivingJob {
   remote_type: string;
   employment_type: string;
   seniority_level: string;
+  salary_min?: number | null;
+  salary_max?: number | null;
+  salary_currency?: string | null;
 }
 
 const BASE = "https://www.qatarliving.com";
 const SEARCH_PATH = "/en/jobs/jobs/list";
+
+/**
+ * Public search API behind the jobs board's search box (observed live on
+ * 2026-12-10). Unlike the HTML pages this host is NOT behind the Cloudflare
+ * challenge, so the edge runtime can call it directly. It returns the full
+ * job record — description HTML, salary bounds, city/country, employment
+ * type, career level, work arrangement and timestamps.
+ *
+ *   GET /companies/getIndexedCorporateJobs?page=1&limit=48&search=<kw>
+ *       &type=corporate&allJobs=true&sortOrder=default
+ */
+const API_URL = "https://qlj-new-bo-prod.qatarliving.com/companies/getIndexedCorporateJobs";
+
+const API_HEADERS: Record<string, string> = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "Accept": "application/json, text/plain, */*",
+  "Accept-Language": "en-US,en;q=0.9",
+  "Origin": BASE,
+  "Referer": `${BASE}${SEARCH_PATH}`,
+};
 
 const HEADERS: Record<string, string> = {
   "User-Agent":
@@ -225,13 +253,113 @@ export function parseQatarLivingSearchHtml(html: string, now?: Date): QatarLivin
   return jobs;
 }
 
-/** Search Qatar Living for `keywords` (server-side search). */
-export async function searchQatarLiving(
+function mapEmploymentTypeName(name: unknown): string {
+  const value = String(name || "").toLowerCase();
+  if (value.includes("part")) return "part-time";
+  if (value.includes("contract")) return "contract";
+  if (value.includes("temporar")) return "temporary";
+  if (value.includes("intern")) return "internship";
+  if (value.includes("freelance")) return "freelance";
+  return "full-time";
+}
+
+function mapRemoteTypeName(name: unknown): string {
+  const value = String(name || "").toLowerCase();
+  if (value.includes("remote")) return "remote";
+  if (value.includes("hybrid")) return "hybrid";
+  if (value.includes("on") && value.includes("site")) return "onsite";
+  return "unknown";
+}
+
+function positiveNumber(value: unknown): number | null {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Map one API job record to the scraper's job shape. */
+export function parseQatarLivingApiJob(job: any): QatarLivingJob | null {
+  const title = clean(String(job?.title || ""));
+  const slug = String(job?.slug || "").trim();
+  if (!title || !slug) return null;
+
+  const city = clean(String(job?.city || ""));
+  const country = clean(String(job?.country || "Qatar")) || "Qatar";
+  const location = [city, country].filter(Boolean).join(", ") || "Qatar";
+  const salaryMin = positiveNumber(job?.min_salary);
+  const salaryMax = positiveNumber(job?.max_salary);
+  const createdAt = job?.created_at ? new Date(job.created_at) : null;
+
+  return {
+    title,
+    company: clean(String(job?.company_name || "")) || "Unknown Company",
+    location,
+    apply_url: `${BASE}/en/jobs/jobs/profile/${slug}`,
+    description: htmlToText(String(job?.job_description || "")).slice(0, 8000),
+    source_created_at: createdAt && !Number.isNaN(createdAt.getTime()) ? createdAt.toISOString() : null,
+    source_platform: "qatarliving",
+    external_id: String(job?.id || slug),
+    remote_type: mapRemoteTypeName(job?.work_arrangement_type_name),
+    employment_type: mapEmploymentTypeName(job?.employment_type_name),
+    seniority_level: clean(String(job?.career_level_name || "")),
+    salary_min: salaryMin,
+    salary_max: salaryMax,
+    salary_currency: salaryMin || salaryMax ? (country.toLowerCase() === "qatar" ? "QAR" : null) : null,
+  };
+}
+
+/**
+ * Query the jobs search API. Throws when the API is unreachable so the caller
+ * can fall back to HTML scraping; returns [] only for a genuine empty result.
+ */
+async function searchQatarLivingApi(
   keywords: string,
-  limit = 25,
+  limit: number,
 ): Promise<QatarLivingJob[]> {
-  const url = `${BASE}${SEARCH_PATH}?search=${encodeURIComponent(keywords)}`;
-  console.log(`[QatarLivingSearch] Fetching: ${url}`);
+  const pageSize = Math.min(Math.max(limit, 12), 48);
+  const collected: QatarLivingJob[] = [];
+  const seen = new Set<string>();
+  let page = 1;
+  let totalPages = 1;
+
+  while (page <= totalPages && collected.length < limit && page <= 3) {
+    const url = `${API_URL}?page=${page}&limit=${pageSize}` +
+      `&search=${encodeURIComponent(keywords)}&type=corporate&allJobs=true&sortOrder=default`;
+    const resp = await fetch(url, { headers: API_HEADERS });
+    if (!resp.ok) {
+      const body = await resp.text().catch(() => "");
+      throw new Error(`Qatar Living API HTTP ${resp.status}: ${body.slice(0, 160)}`);
+    }
+    const payload = await resp.json();
+    const data = payload?.data || {};
+    const jobs: any[] = Array.isArray(data.jobs) ? data.jobs : [];
+    totalPages = Number(data.pagination?.totalPages) || 1;
+    if (page === 1) {
+      console.log(
+        `[QatarLivingSearch] API "${keywords}" totalItems=${data.pagination?.totalItems ?? jobs.length} totalPages=${totalPages}`,
+      );
+    }
+    for (const raw of jobs) {
+      const job = parseQatarLivingApiJob(raw);
+      if (!job) continue;
+      const key = job.external_id || job.apply_url;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      collected.push(job);
+    }
+    page += 1;
+  }
+
+  return collected.slice(0, limit);
+}
+
+/** HTML fallback: parse the server-rendered `?q=` search page. */
+async function searchQatarLivingHtml(
+  keywords: string,
+  limit: number,
+): Promise<QatarLivingJob[]> {
+  const pageSize = Math.min(Math.max(limit, 12), 48);
+  const url = `${BASE}${SEARCH_PATH}?q=${encodeURIComponent(keywords)}&limit=${pageSize}`;
+  console.log(`[QatarLivingSearch] HTML fallback: ${url}`);
 
   let html = '';
   try {
@@ -247,11 +375,29 @@ export async function searchQatarLiving(
     html = await firecrawlHtml(url, { waitFor: 3000 });
   }
 
-  if (!html) return [];
+  if (!html) {
+    console.warn('[QatarLivingSearch] Empty response (direct fetch and Firecrawl both failed)');
+    return [];
+  }
 
   const parsed = parseQatarLivingSearchHtml(html);
   console.log(`[QatarLivingSearch] Parsed ${parsed.length} cards for "${keywords}"`);
   return parsed.slice(0, limit);
+}
+
+/** Search Qatar Living for `keywords` (JSON API first, HTML fallback). */
+export async function searchQatarLiving(
+  keywords: string,
+  limit = 25,
+): Promise<QatarLivingJob[]> {
+  try {
+    const jobs = await searchQatarLivingApi(keywords, limit);
+    console.log(`[QatarLivingSearch] API parsed ${jobs.length} jobs for "${keywords}"`);
+    return jobs;
+  } catch (err: any) {
+    console.error(`[QatarLivingSearch] API failed: ${err?.message || err}`);
+    return searchQatarLivingHtml(keywords, limit);
+  }
 }
 
 // ---------------------------------------------------------------------------

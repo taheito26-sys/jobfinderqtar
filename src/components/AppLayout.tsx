@@ -9,6 +9,7 @@ import {
 import { Button } from '@/components/ui/button';
 import NotificationBell from '@/components/NotificationBell';
 import InstallPrompt from '@/components/InstallPrompt';
+import ProfilePhoto from '@/components/ProfilePhoto';
 
 const navItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
@@ -118,7 +119,10 @@ const AppLayout = ({ children }: { children: ReactNode }) => {
             <Menu className="w-5 h-5" />
           </button>
           <span className="ml-3 font-semibold text-foreground lg:hidden">FindMeAJob</span>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            <Link to="/profile" aria-label="Open profile" className="flex-shrink-0">
+              <ProfilePhoto size={32} />
+            </Link>
             <NotificationBell />
           </div>
         </header>
