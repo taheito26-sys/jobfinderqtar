@@ -170,6 +170,21 @@ body { -webkit-tap-highlight-color: transparent; }
   background-image: radial-gradient(hsl(var(--border) / .65) .7px, transparent .8px);
   background-size: 14px 14px;
 }
+.studio .job-inbox .studio-title {
+  background: transparent;
+  color: hsl(var(--foreground));
+  padding: 0 0 .75rem;
+  margin-bottom: .75rem;
+  border-radius: 0;
+  border-bottom: 1px solid hsl(var(--border));
+}
+.job-inbox .studio-title h1 { font-size: clamp(1.5rem, 3vw, 2rem); }
+.job-inbox .studio-title p { margin-top: .125rem; }
+.job-inbox summary::marker { color: hsl(var(--primary)); }
+@media (max-width: 640px) {
+  .job-inbox .studio-title { gap: .5rem; }
+  .job-inbox .studio-title > div:last-child { max-width: 100%; }
+}
 .studio-title {
   padding: clamp(1.15rem, 3vw, 2.6rem);
   border-radius: var(--radius);

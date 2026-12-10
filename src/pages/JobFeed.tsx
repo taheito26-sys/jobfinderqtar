@@ -730,7 +730,7 @@ const JobFeed = () => {
   };
 
   return (
-    <div className="animate-fade-in">
+    <div className="job-inbox animate-fade-in">
       <PageHeader
         title="Job Feed"
         description={statusFilter === 'archived' ? `${stats.archived} archived jobs` : `${stats.total} jobs tracked • ${stats.applyRec} recommended • ${stats.recent} added this week`}
@@ -814,7 +814,9 @@ const JobFeed = () => {
         }
       />
 
-      {/* Stats Bar */}
+      <details className="feed-tools mb-2 rounded-lg border bg-card">
+        <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Discovery tools &amp; feed statistics</summary>
+        <div className="px-3 pb-2">
       {!loading && jobs.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
           <StatCard icon={Hash} label="Total Jobs" value={stats.total} />
@@ -834,6 +836,8 @@ const JobFeed = () => {
       />
 
       {/* Search + Controls */}
+        </div>
+      </details>
       <div className="flex gap-2 mb-2 flex-wrap items-center">
         <div className="relative flex-1 min-w-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -922,36 +926,6 @@ const JobFeed = () => {
           ))}
         </div>
       )}
-
-      {/* Top Recommendations Highlight */}
-      {!loading && feedMode === 'all' && (() => {
-        const topRecs = jobs
-          .filter(j => matches[j.id]?.recommendation === 'apply' && j.status !== 'archived')
-          .map(j => ({ ...j, match: matches[j.id] }))
-          .sort((a, b) => (b.match?.overall_score || 0) - (a.match?.overall_score || 0))
-          .slice(0, 3);
-        if (topRecs.length === 0) return null;
-        return (
-          <div className="mb-4 p-3 rounded-lg border border-primary/20 bg-primary/5">
-            <div className="flex items-center gap-2 mb-2">
-              <Star className="w-4 h-4 text-primary" />
-              <span className="text-sm font-medium text-foreground">Top Recommendations</span>
-              <span className="text-xs text-muted-foreground">— AI suggests you apply to these</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {topRecs.map(j => (
-                <Link key={j.id} to={`/jobs/${j.id}`} className="flex items-center gap-2 p-2 rounded-md bg-background border hover:border-primary/30 transition-colors">
-                  <ScoreBadge score={j.match.overall_score} size="sm" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">{j.title}</p>
-                    <p className="text-xs text-muted-foreground truncate">{j.company}</p>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </div>
-        );
-      })()}
 
       {savedPresets.length > 0 && (
         <div className="mb-3">
@@ -1227,7 +1201,9 @@ const JobFeed = () => {
 
       {/* Stealth Apply & Auto-Apply Queue */}
       {!loading && user && jobs.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+        <details className="mb-2 rounded-lg border bg-card">
+          <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Application tools{selectedJobs.size > 0 ? ` (${selectedJobs.size} selected)` : ''}</summary>
+          <div className="grid grid-cols-1 gap-2 p-2 md:grid-cols-2">
           <StealthApplyPanel
             jobs={jobs}
             matches={matches}
@@ -1242,6 +1218,7 @@ const JobFeed = () => {
             onComplete={() => { setSelectedJobs(new Set()); }}
           />
         </div>
+        </details>
       )}
 
       {loading ? (
