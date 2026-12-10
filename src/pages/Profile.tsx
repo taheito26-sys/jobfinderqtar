@@ -19,7 +19,6 @@ import EducationModal from '@/components/EducationModal';
 import CertificationModal from '@/components/CertificationModal';
 import ProofPointModal from '@/components/ProofPointModal';
 import ProfileStrengthMeter from '@/components/ProfileStrengthMeter';
-import ProfilePhoto from '@/components/ProfilePhoto';
 import { syncCandidateProfile } from '@/lib/candidate-profile-sync';
 import { getSupabaseFunctionErrorMessage } from '@/lib/supabase-function-errors';
 
@@ -173,6 +172,21 @@ const Profile = () => {
       );
       if (error) throw error;
 
+      // Publish the same image as the account avatar so it appears in the app
+      // header and profile menu (the data URL above is only for CV documents).
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+      if (blob) {
+        const avatarPath = `${user.id}/avatar.jpg`;
+        const { error: storageError } = await supabase.storage
+          .from('avatars')
+          .upload(avatarPath, blob, { upsert: true, contentType: 'image/jpeg' });
+        if (!storageError) {
+          const { data: publicUrlData } = supabase.storage.from('avatars').getPublicUrl(avatarPath);
+          const avatarUrl = `${publicUrlData.publicUrl}?v=${Date.now()}`;
+          await supabase.auth.updateUser({ data: { avatar_url: avatarUrl, picture: avatarUrl } });
+        }
+      }
+
       setProfile(prev => ({ ...prev, photo_url: photoUrl }));
       toast({ title: 'Photo uploaded', description: 'Your photo will appear on tailored CVs.' });
     } catch (err: any) {
@@ -188,6 +202,8 @@ const Profile = () => {
     try {
       const { error } = await supabase.from('user_preferences').delete().eq('user_id', user.id).eq('key', 'profile_photo_url');
       if (error) throw error;
+      await supabase.storage.from('avatars').remove([`${user.id}/avatar.jpg`]);
+      await supabase.auth.updateUser({ data: { avatar_url: null, picture: null } });
       setProfile(prev => ({ ...prev, photo_url: '' }));
       toast({ title: 'Photo removed' });
     } catch (err: any) {
@@ -402,7 +418,8 @@ const Profile = () => {
         supabase.from('proof_points').select('*').eq('user_id', user.id).order('created_at', { ascending: false }),
         supabase.from('user_preferences').select('value').eq('user_id', user.id).eq('key', 'profile_photo_url').maybeSingle(),
       ]);
-      const photoUrl = photoRes.data?.value || '';
+      const metadata = (user.user_metadata || {}) as Record<string, unknown>;
+      const photoUrl = photoRes.data?.value || String(metadata.avatar_url || metadata.picture || '');
       if (profileRes.data) {
         const p = profileRes.data as any;
         setProfile({ ...p, photo_url: photoUrl, desired_titles: Array.isArray(p.desired_titles) ? p.desired_titles : [] });
@@ -531,16 +548,6 @@ const Profile = () => {
         </div>
 
         <TabsContent value="personal" className="space-y-4">
-          <Card>
-            <CardHeader><CardTitle className="text-base">Profile Photo</CardTitle></CardHeader>
-            <CardContent className="flex flex-col sm:flex-row items-center gap-6">
-              <ProfilePhoto size={112} editable />
-              <div className="text-sm text-muted-foreground space-y-1 text-center sm:text-left">
-                <p className="font-medium text-foreground">Your photo appears on your profile and in the app header.</p>
-                <p>Upload a clear headshot so employers recognise you when you share your profile.</p>
-              </div>
-            </CardContent>
-          </Card>
           <Card>
             <CardHeader><CardTitle className="text-base">Basic Information</CardTitle></CardHeader>
             <CardContent className="space-y-6">
