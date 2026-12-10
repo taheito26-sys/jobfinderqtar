@@ -576,8 +576,62 @@ function parseQatarLivingVisibleJob(html: string, pageUrl: string): Record<strin
   };
 }
 
-/** Fetch and parse a Qatar Living job detail page. */
+/**
+ * Resolve a Qatar Living job detail URL through the search API.
+ *
+ * Detail pages sit behind the same Cloudflare challenge as the HTML list
+ * pages, but the search API is reachable from the edge runtime. The slug is
+ * turned back into keywords and the matching record is returned.
+ */
+export async function fetchQatarLivingJobFromApi(
+  pageUrl: string,
+): Promise<Record<string, unknown> | null> {
+  let slug = "";
+  try {
+    const parsed = new URL(pageUrl);
+    slug = parsed.pathname.match(/\/jobs\/jobs\/profile\/([^/?#]+)/i)?.[1] || "";
+  } catch {
+    return null;
+  }
+  if (!slug) return null;
+
+  const keywords = slug.replace(/-\d+$/i, "").replace(/-/g, " ").trim();
+  if (!keywords) return null;
+
+  try {
+    const jobs = await searchQatarLivingApi(keywords, 48);
+    const wanted = slug.toLowerCase();
+    const match = jobs.find((job) => job.apply_url.toLowerCase().endsWith(`/profile/${wanted}`));
+    if (!match) return null;
+    console.log(`[QatarLiving] Detail resolved via API: ${match.title}`);
+    return {
+      title: match.title,
+      company: match.company,
+      location: match.location,
+      remote_type: match.remote_type,
+      description: match.description,
+      salary_min: match.salary_min ?? null,
+      salary_max: match.salary_max ?? null,
+      salary_currency: match.salary_currency ?? null,
+      employment_type: match.employment_type,
+      seniority_level: match.seniority_level,
+      requirements: [],
+      apply_url: match.apply_url,
+      source_url: pageUrl,
+      source_created_at: match.source_created_at,
+      external_id: match.external_id,
+    };
+  } catch (err: any) {
+    console.warn(`[QatarLiving] Detail API lookup failed: ${err?.message || err}`);
+    return null;
+  }
+}
+
+/** Fetch and parse a Qatar Living job detail page (API first, HTML fallback). */
 export async function fetchQatarLivingJob(pageUrl: string): Promise<Record<string, unknown> | null> {
+  const fromApi = await fetchQatarLivingJobFromApi(pageUrl);
+  if (fromApi) return fromApi;
+
   const resp = await fetch(pageUrl, { headers: HEADERS });
   let html = await resp.text();
 
