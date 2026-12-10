@@ -75,6 +75,7 @@ const JobFeed = () => {
   const [addOpen, setAddOpen] = useState(false);
   const [batchScoring, setBatchScoring] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [bulkSearchOpen, setBulkSearchOpen] = useState(false);
   // GCC search state removed — handled by JobSearchHub
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -741,9 +742,6 @@ const JobFeed = () => {
                 {batchScoring ? <><Loader2 className="w-4 h-4 mr-1.5 animate-spin" />Scoring...</> : <><Zap className="w-4 h-4 mr-1.5" />Score All ({stats.unscored})</>}
               </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => setBulkSearchOpen(true)}>
-              <Search className="w-4 h-4 mr-1.5" />Search
-            </Button>
             <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
               <Globe className="w-4 h-4 mr-1.5" />Import
             </Button>
@@ -814,6 +812,11 @@ const JobFeed = () => {
         }
       />
 
+      <div className="mb-2 flex items-center gap-2">
+        <Input type="search" aria-label="Search jobs by title, company, or location" className="min-w-0 flex-1" placeholder="Search jobs..." value={search} onChange={e => setSearch(e.target.value)} />
+        <Button variant="outline" aria-controls="feed-controls" aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}><Filter />Filters &amp; tools{activeFilterCount > 0 && ` (${activeFilterCount})`}</Button>
+      </div>
+      <section id="feed-controls" hidden={!toolsOpen} className="mb-3 rounded-lg border bg-card p-3">
       <details className="feed-tools mb-2 rounded-lg border bg-card">
         <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Discovery tools &amp; feed statistics</summary>
         <div className="px-3 pb-2">
@@ -839,15 +842,6 @@ const JobFeed = () => {
         </div>
       </details>
       <div className="flex gap-2 mb-2 flex-wrap items-center">
-        <div className="relative flex-1 min-w-0">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input className="pl-9" placeholder="Search by title, company, or location..." value={search} onChange={e => setSearch(e.target.value)} />
-          {search && (
-            <button onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
         <Select value={sortBy} onValueChange={setSortBy}>
           <SelectTrigger className="w-[130px] shrink-0">
             <ArrowUpDown className="w-3.5 h-3.5 mr-1.5" />
@@ -1221,6 +1215,7 @@ const JobFeed = () => {
         </details>
       )}
 
+      </section>
       {loading ? (
         <div className="flex flex-col items-center justify-center py-16 gap-3">
           <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />

@@ -181,6 +181,12 @@ body { -webkit-tap-highlight-color: transparent; }
 .job-inbox .studio-title h1 { font-size: clamp(1.5rem, 3vw, 2rem); }
 .job-inbox .studio-title p { margin-top: .125rem; }
 .job-inbox summary::marker { color: hsl(var(--primary)); }
+.studio main:has(.job-inbox) { background-image: none; }
+.studio .job-inbox .studio-title { align-items: center; gap: .35rem; }
+@media (max-width: 640px) {
+  .job-inbox .studio-title h1 { font-size: 1.25rem; }
+  .job-inbox .studio-title p { display: none; }
+}
 @media (max-width: 640px) {
   .job-inbox .studio-title { gap: .5rem; }
   .job-inbox .studio-title > div:last-child { max-width: 100%; }
