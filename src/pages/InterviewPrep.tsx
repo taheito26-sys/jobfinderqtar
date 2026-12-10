@@ -165,7 +165,7 @@ const InterviewPrep = () => {
     <div className="animate-fade-in space-y-6">
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
+          <h1 className="studio-title text-3xl font-bold tracking-tight flex items-center gap-2">
             <BookOpen className="w-6 h-6 text-primary" />Interview Prep
           </h1>
           <p className="text-muted-foreground text-sm mt-1">

@@ -20,18 +20,18 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   const { signOut } = useAuth();
   const sectionPath = pathname.startsWith('/sources/') ? '/subscriptions' : pathname;
   const current = spaces.find(space => space.pages.some(([path]) => sectionPath === path || sectionPath.startsWith(path + '/'))) ?? spaces[0];
-  return <div className="flex h-dvh flex-col overflow-hidden bg-background lg:flex-row">
-    <aside className="hidden w-56 shrink-0 flex-col bg-[#163a35] px-4 py-7 text-white lg:flex">
-      <Link to="/" className="mb-12 px-3 font-serif text-3xl tracking-tight">FindMeAJob</Link>
+  return <div data-workspace={current.name} className="studio flex h-dvh flex-col overflow-hidden bg-background lg:flex-row">
+    <aside className="hidden w-56 shrink-0 flex-col bg-[#121827] px-4 py-7 text-white lg:flex">
+      <Link to="/" className="mb-12 px-3 font-bold text-2xl tracking-tight">FindMeAJob</Link>
       <nav aria-label="Workspaces" className="space-y-2">{spaces.map(({ name, icon: Icon, pages }) =>
-        <Link key={name} to={pages[0][0]} aria-current={current.name === name ? 'location' : undefined} className={'flex items-center gap-3 rounded-lg px-4 py-3 text-sm ' + (current.name === name ? 'bg-[#d7efb4] font-semibold text-[#173832]' : 'text-white/85 hover:bg-white/10')}>
+        <Link key={name} to={pages[0][0]} aria-current={current.name === name ? 'location' : undefined} className={'flex items-center gap-3 rounded-lg px-4 py-3 text-sm ' + (current.name === name ? 'bg-white font-semibold text-[#142441]' : 'text-white/85 hover:bg-white/10')}>
           <Icon size={18}/>{name}
         </Link>)}</nav>
       <button onClick={signOut} className="mt-auto flex items-center gap-3 px-4 py-3 text-sm"><LogOut size={17}/>Sign out</button>
     </aside>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="border-b bg-card px-4 pt-3 sm:px-8">
-        <div className="flex items-center gap-3"><Link to="/" className="font-serif text-xl lg:hidden">FindMeAJob</Link><span className="hidden font-serif text-2xl lg:inline">{current.name}</span>
+        <div className="flex items-center gap-3"><Link to="/" className="font-serif text-xl lg:hidden">FindMeAJob</Link><span className="hidden font-semibold text-lg lg:inline">{current.name}</span>
           <div className="ml-auto flex items-center gap-2"><Link to="/profile" aria-label="Open profile"><ProfilePhoto size={32}/></Link><NotificationBell/></div><button onClick={signOut} aria-label="Sign out" className="p-3 lg:hidden"><LogOut size={17}/></button></div>
         <nav aria-label={current.name + ' pages'} className="flex gap-5 overflow-x-auto">{current.pages.map(([path,label]) =>
           <NavLink key={path} to={path} end={path === '/'} className={({isActive}) => 'whitespace-nowrap border-b-2 py-3 text-sm ' + (isActive ? 'border-primary font-semibold text-primary' : 'border-transparent text-muted-foreground')}>{label}</NavLink>)}</nav>

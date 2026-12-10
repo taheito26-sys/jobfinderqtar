@@ -503,7 +503,7 @@ const JobDetail = () => {
                 </div>
                 <div className="flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h1 className="text-xl font-bold text-foreground">{job.title}</h1>
+                    <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">{job.title}</h1>
                     {isLinkedin && (
                       <Badge variant="outline" className="text-xs bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950 dark:text-sky-300 dark:border-sky-800">
                         <Linkedin className="w-3 h-3 mr-1" /> Imported from LinkedIn

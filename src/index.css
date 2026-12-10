@@ -143,6 +143,60 @@
 html, body { overflow-x: hidden; -webkit-text-size-adjust: 100%; }
 body { -webkit-tap-highlight-color: transparent; }
 
+:root {
+  --background: 220 30% 96%;
+  --foreground: 222 38% 13%;
+  --primary: 229 74% 47%;
+  --accent: 228 90% 95%;
+  --accent-foreground: 229 72% 34%;
+  --ring: 229 74% 47%;
+  --border: 219 21% 83%;
+  --input: 219 18% 71%;
+  --radius: .65rem;
+}
+.dark {
+  --primary: 228 96% 77%;
+  --primary-foreground: 225 55% 12%;
+  --accent: 228 35% 22%;
+  --accent-foreground: 225 90% 89%;
+  --ring: 228 96% 77%;
+}
+.studio { --section-color: #253c91; }
+.studio[data-workspace="Discover"] { --section-color: #174a78; }
+.studio[data-workspace="Portfolio"] { --section-color: #674028; }
+.studio[data-workspace="Pipeline"] { --section-color: #245850; }
+.studio[data-workspace="Controls"] { --section-color: #444864; }
+.studio main, .entry-screen {
+  background-image: radial-gradient(hsl(var(--border) / .65) .7px, transparent .8px);
+  background-size: 14px 14px;
+}
+.studio-title {
+  padding: clamp(1.15rem, 3vw, 2.6rem);
+  border-radius: var(--radius);
+  color: white;
+  background: repeating-linear-gradient(116deg, transparent 0 28px, #ffffff08 29px 30px), linear-gradient(112deg, #131b31, var(--section-color, #253c91));
+}
+.studio-title button { color: hsl(var(--foreground)); background-color: hsl(var(--card)); }
+.studio-title button.bg-primary { color: hsl(var(--primary-foreground)); background-color: hsl(var(--primary)); }
+.studio main .bg-card, .entry-screen .bg-card {
+  box-shadow: 0 2px 2px hsl(220 32% 15% / .04), 0 8px 24px -18px hsl(220 32% 15% / .28);
+}
+[role="tablist"] { max-width: 100%; overflow-x: auto; justify-content: flex-start; }
+[role="tab"] { flex-shrink: 0; }
+[role="tab"][data-state="active"] { box-shadow: inset 0 -2px hsl(var(--primary)); }
+thead { background: hsl(var(--muted)); }
+th { font-variant-caps: all-small-caps; letter-spacing: .06em; }
+td { font-variant-numeric: tabular-nums; }
+:where(input, textarea, [role="combobox"]) { accent-color: hsl(var(--primary)); }
+[role="dialog"] { max-height: 92dvh; overflow-y: auto; }
+.entry-screen { background-color: hsl(var(--background)); }
+.entry-screen > div { padding: clamp(1rem, 3vw, 2rem); background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-top: 5px solid hsl(var(--primary)); border-radius: var(--radius); }
+@media (max-width: 640px) {
+  .studio-title { margin-inline: -.25rem; }
+  .studio main { padding-inline: .85rem; }
+  [role="dialog"] { max-width: calc(100vw - 1rem); }
+}
+
 @media (max-width: 640px) {
   /* Better touch targets */
   button, a, [role="button"] {
