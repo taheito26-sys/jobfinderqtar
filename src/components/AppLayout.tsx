@@ -8,7 +8,7 @@ import ProfilePhoto from '@/components/ProfilePhoto';
 
 type Workspace = { name: string; icon: LucideIcon; pages: [string, string][] };
 const spaces: Workspace[] = [
-  { name: 'Overview', icon: LayoutDashboard, pages: [['/', 'Dashboard'], ['/activity', 'Activity']] },
+  { name: 'Overview', icon: LayoutDashboard, pages: [['/', 'Dashboard']] },
   { name: 'Discover', icon: Compass, pages: [['/jobs', 'Job feed'], ['/market', 'Market insights'], ['/subscriptions', 'Sources & subscriptions']] },
   { name: 'Portfolio', icon: BookOpen, pages: [['/profile', 'Profile'], ['/cv-library', 'CV library'], ['/tailoring', 'Tailoring']] },
   { name: 'Pipeline', icon: BriefcaseBusiness, pages: [['/applications', 'Applications'], ['/follow-up', 'Follow-up'], ['/interview-prep', 'Interview prep']] },
@@ -33,8 +33,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
       <header className="border-b bg-card px-4 pt-3 sm:px-8">
         <div className="flex items-center gap-3"><Link to="/" className="font-serif text-xl lg:hidden">FindMeAJob</Link><span className="hidden font-semibold text-lg lg:inline">{current.name}</span>
           <div className="ml-auto flex items-center gap-2"><Link to="/profile" aria-label="Open profile"><ProfilePhoto size={32}/></Link><NotificationBell/></div><button onClick={signOut} aria-label="Sign out" className="p-3 lg:hidden"><LogOut size={17}/></button></div>
-        <nav aria-label={current.name + ' pages'} className="flex gap-5 overflow-x-auto">{current.pages.map(([path,label]) =>
-          <NavLink key={path} to={path} end={path === '/'} className={({isActive}) => 'whitespace-nowrap border-b-2 py-3 text-sm ' + (isActive ? 'border-primary font-semibold text-primary' : 'border-transparent text-muted-foreground')}>{label}</NavLink>)}</nav>
+        {current.pages.length > 1 && <nav aria-label={current.name + ' pages'} className="flex gap-5 overflow-x-auto">{current.pages.map(([path,label]) =>
+          <NavLink key={path} to={path} end={path === '/'} className={({isActive}) => 'whitespace-nowrap border-b-2 py-3 text-sm ' + (isActive ? 'border-primary font-semibold text-primary' : 'border-transparent text-muted-foreground')}>{label}</NavLink>)}</nav>}
       </header>
       <main key={pathname} className="min-h-0 flex-1 overflow-auto p-4 sm:p-6 xl:p-9"><div className="mx-auto max-w-[96rem]">{children}</div></main>
       <InstallPrompt/>

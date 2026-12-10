@@ -19,7 +19,6 @@ const MarketInsights = lazy(() => import("@/pages/MarketInsights"));
 const TailoringReview = lazy(() => import("@/pages/TailoringReview"));
 const Applications = lazy(() => import("@/pages/Applications"));
 const FollowUpInbox = lazy(() => import("@/pages/FollowUpInbox"));
-const Activity = lazy(() => import("@/pages/Activity"));
 const SettingsPage = lazy(() => import("@/pages/Settings"));
 const SubscriptionsPage = lazy(() => import("@/pages/Subscriptions"));
 const InterviewPrep = lazy(() => import("@/pages/InterviewPrep"));
@@ -66,7 +65,7 @@ const App = () => (
               <Route path="/tailoring" element={<ProtectedRoute><TailoringReview /></ProtectedRoute>} />
               <Route path="/applications" element={<ProtectedRoute><Applications /></ProtectedRoute>} />
               <Route path="/follow-up" element={<ProtectedRoute><FollowUpInbox /></ProtectedRoute>} />
-              <Route path="/activity" element={<ProtectedRoute><Activity /></ProtectedRoute>} />
+              <Route path="/activity" element={<Navigate to="/" replace />} />
               <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
               <Route path="/subscriptions" element={<ProtectedRoute><SubscriptionsPage /></ProtectedRoute>} />
               <Route path="/interview-prep" element={<ProtectedRoute><InterviewPrep /></ProtectedRoute>} />
