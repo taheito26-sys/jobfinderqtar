@@ -1,164 +1,44 @@
-import { ReactNode, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+import { BookOpen, BriefcaseBusiness, Compass, LayoutDashboard, LogOut, Settings, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
-import { cn } from '@/lib/utils';
-import {
-  LayoutDashboard, User, FileText, Rss, Settings, Send, ClipboardList,
-  LogOut, Menu, X, ChevronLeft, Briefcase, GitCompare, Bell as BellIcon, Inbox, BookOpen, ShieldAlert, BarChart3
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import NotificationBell from '@/components/NotificationBell';
 import InstallPrompt from '@/components/InstallPrompt';
 import ProfilePhoto from '@/components/ProfilePhoto';
 
-const navItems = [
-  { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/profile', icon: User, label: 'Profile' },
-  { to: '/cv-library', icon: FileText, label: 'CV Library' },
-  { to: '/jobs', icon: Rss, label: 'Job Feed' },
-  { to: '/market', icon: BarChart3, label: 'Market Insights' },
-  { to: '/subscriptions', icon: BellIcon, label: 'Subscriptions' },
-  { to: '/tailoring', icon: GitCompare, label: 'Tailoring' },
-  { to: '/applications', icon: Send, label: 'Applications' },
-  { to: '/follow-up', icon: Inbox, label: 'Follow-up' },
-  { to: '/interview-prep', icon: BookOpen, label: 'Interview Prep' },
-  { to: '/hardline', icon: ShieldAlert, label: 'Hardline' },
-  { to: '/activity', icon: ClipboardList, label: 'Activity' },
-  { to: '/settings', icon: Settings, label: 'Settings' },
+type Workspace = { name: string; icon: LucideIcon; pages: [string, string][] };
+const spaces: Workspace[] = [
+  { name: 'Overview', icon: LayoutDashboard, pages: [['/', 'Dashboard'], ['/activity', 'Activity']] },
+  { name: 'Discover', icon: Compass, pages: [['/jobs', 'Job feed'], ['/subscriptions', 'Sources & subscriptions']] },
+  { name: 'Portfolio', icon: BookOpen, pages: [['/profile', 'Profile'], ['/cv-library', 'CV library'], ['/tailoring', 'Tailoring']] },
+  { name: 'Pipeline', icon: BriefcaseBusiness, pages: [['/applications', 'Applications'], ['/follow-up', 'Follow-up'], ['/interview-prep', 'Interview prep']] },
+  { name: 'Controls', icon: Settings, pages: [['/settings', 'Settings'], ['/hardline', 'Hardline']] },
 ];
 
-const tabItems = [
-  { to: '/', icon: LayoutDashboard, label: 'Home' },
-  { to: '/jobs', icon: Rss, label: 'Jobs' },
-  { to: '/applications', icon: Send, label: 'Applied' },
-  { to: '/cv-library', icon: FileText, label: 'CVs' },
-];
-
-const AppLayout = ({ children }: { children: ReactNode }) => {
+export default function AppLayout({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
   const { signOut } = useAuth();
-  const location = useLocation();
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-
-  return (
-    <div className="flex h-[100dvh] bg-background overflow-hidden">
-      {/* Mobile overlay */}
-      {mobileOpen && (
-        <div className="fixed inset-0 bg-foreground/20 z-40 lg:hidden" onClick={() => setMobileOpen(false)} />
-      )}
-
-      {/* Sidebar */}
-      <aside
-        className={cn(
-          'fixed lg:static inset-y-0 left-0 z-50 flex flex-col bg-card border-r border-border transition-all duration-200',
-          collapsed ? 'lg:w-16' : 'lg:w-56',
-          'w-64 max-w-[85vw] pt-[env(safe-area-inset-top)]',
-          mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        )}
-      >
-        <div className="flex items-center h-14 px-4 border-b border-border">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
-              <Briefcase className="w-4 h-4 text-primary-foreground" />
-            </div>
-            {!collapsed && <span className="font-semibold text-foreground truncate">FindMeAJob</span>}
-          </div>
-          <button
-            onClick={() => setCollapsed(!collapsed)}
-            className="ml-auto hidden lg:flex items-center justify-center w-6 h-6 rounded text-muted-foreground hover:text-foreground"
-          >
-            <ChevronLeft className={cn('w-4 h-4 transition-transform', collapsed && 'rotate-180')} />
-          </button>
-          <button
-            onClick={() => setMobileOpen(false)}
-            aria-label="Close menu" className="ml-auto lg:hidden text-muted-foreground p-2 -mr-2"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <nav className="flex-1 py-2 px-2 space-y-0.5 overflow-y-auto">
-          {navItems.map(({ to, icon: Icon, label }) => {
-            const active = location.pathname === to;
-            return (
-              <Link
-                key={to}
-                to={to}
-                onClick={() => setMobileOpen(false)}
-                className={cn(
-                  'flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors',
-                  active
-                    ? 'bg-accent text-accent-foreground'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-                )}
-              >
-                <Icon className="w-4 h-4 flex-shrink-0" />
-                {!collapsed && <span className="truncate">{label}</span>}
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="p-2 border-t border-border pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <button
-            onClick={signOut}
-            className={cn(
-              'flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted w-full transition-colors'
-            )}
-          >
-            <LogOut className="w-4 h-4 flex-shrink-0" />
-            {!collapsed && <span>Sign out</span>}
-          </button>
-        </div>
-      </aside>
-
-      {/* Main content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="flex items-center h-14 px-4 border-b border-border bg-card pt-[env(safe-area-inset-top)] box-content">
-          <button onClick={() => setMobileOpen(true)} aria-label="Open menu" className="text-muted-foreground lg:hidden -ml-2 p-2">
-            <Menu className="w-5 h-5" />
-          </button>
-          <span className="ml-3 font-semibold text-foreground lg:hidden">FindMeAJob</span>
-          <div className="ml-auto flex items-center gap-2">
-            <Link to="/profile" aria-label="Open profile" className="flex-shrink-0">
-              <ProfilePhoto size={32} />
-            </Link>
-            <NotificationBell />
-          </div>
-        </header>
-        <main className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-4 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:p-6 lg:pb-6">{children}</main>
-
-        <InstallPrompt />
-
-        {/* Mobile bottom tab bar */}
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 flex border-t border-border bg-card/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">
-          {tabItems.map(({ to, icon: Icon, label }) => {
-            const active = to === '/' ? location.pathname === '/' : location.pathname.startsWith(to);
-            return (
-              <Link
-                key={to}
-                to={to}
-                className={cn(
-                  'flex-1 flex flex-col items-center justify-center gap-0.5 py-2 min-h-[56px] text-[11px] font-medium',
-                  active ? 'text-primary' : 'text-muted-foreground'
-                )}
-              >
-                <Icon className="w-5 h-5" />
-                {label}
-              </Link>
-            );
-          })}
-          <button
-            onClick={() => setMobileOpen(true)}
-            className="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 min-h-[56px] text-[11px] font-medium text-muted-foreground"
-          >
-            <Menu className="w-5 h-5" />
-            More
-          </button>
-        </nav>
-      </div>
+  const sectionPath = pathname.startsWith('/sources/') ? '/subscriptions' : pathname;
+  const current = spaces.find(space => space.pages.some(([path]) => sectionPath === path || sectionPath.startsWith(path + '/'))) ?? spaces[0];
+  return <div className="flex h-dvh flex-col overflow-hidden bg-background lg:flex-row">
+    <aside className="hidden w-56 shrink-0 flex-col bg-[#163a35] px-4 py-7 text-white lg:flex">
+      <Link to="/" className="mb-12 px-3 font-serif text-3xl tracking-tight">FindMeAJob</Link>
+      <nav aria-label="Workspaces" className="space-y-2">{spaces.map(({ name, icon: Icon, pages }) =>
+        <Link key={name} to={pages[0][0]} aria-current={current.name === name ? 'location' : undefined} className={'flex items-center gap-3 rounded-lg px-4 py-3 text-sm ' + (current.name === name ? 'bg-[#d7efb4] font-semibold text-[#173832]' : 'text-white/85 hover:bg-white/10')}>
+          <Icon size={18}/>{name}
+        </Link>)}</nav>
+      <button onClick={signOut} className="mt-auto flex items-center gap-3 px-4 py-3 text-sm"><LogOut size={17}/>Sign out</button>
+    </aside>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="border-b bg-card px-4 pt-3 sm:px-8">
+        <div className="flex items-center gap-3"><Link to="/" className="font-serif text-xl lg:hidden">FindMeAJob</Link><span className="hidden font-serif text-2xl lg:inline">{current.name}</span>
+          <div className="ml-auto"><NotificationBell/></div><button onClick={signOut} aria-label="Sign out" className="p-3 lg:hidden"><LogOut size={17}/></button></div>
+        <nav aria-label={current.name + ' pages'} className="flex gap-5 overflow-x-auto">{current.pages.map(([path,label]) =>
+          <NavLink key={path} to={path} end={path === '/'} className={({isActive}) => 'whitespace-nowrap border-b-2 py-3 text-sm ' + (isActive ? 'border-primary font-semibold text-primary' : 'border-transparent text-muted-foreground')}>{label}</NavLink>)}</nav>
+      </header>
+      <main key={pathname} className="min-h-0 flex-1 overflow-auto p-4 sm:p-6 xl:p-9"><div className="mx-auto max-w-[96rem]">{children}</div></main>
+      <nav aria-label="Mobile workspaces" className="grid shrink-0 grid-cols-5 border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden">{spaces.map(({name, icon: Icon, pages}) =>
+        <Link key={name} to={pages[0][0]} aria-current={current.name === name ? 'location' : undefined} className={'flex flex-col items-center gap-1 py-2 text-[11px] ' + (name === current.name ? 'bg-accent font-semibold text-accent-foreground' : 'text-muted-foreground')}><Icon size={19}/>{name}</Link>)}</nav>
     </div>
-  );
-};
-
-export default AppLayout;
+  </div>;
+}
