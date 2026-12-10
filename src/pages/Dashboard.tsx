@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import {
-  Briefcase, FileText, Send, TrendingUp, Target, Clock, Zap, Plus,
+  Briefcase, FileText, Send, TrendingUp, Target, Zap, Plus,
   Search, Upload, ArrowRight, BarChart3, Inbox, CheckCircle2, XCircle,
   MessageSquare, Timer, Award, Database, AlertTriangle
 } from 'lucide-react';
@@ -89,7 +89,6 @@ const Dashboard = () => {
   const { user } = useAuth();
   const [stats, setStats] = useState<Stats>({ totalJobs: 0, matchedJobs: 0, applications: 0, documents: 0, avgScore: 0, topScore: 0, thisWeekJobs: 0 });
   const [recentMatches, setRecentMatches] = useState<any[]>([]);
-  const [recentActivity, setRecentActivity] = useState<any[]>([]);
   const [allMatches, setAllMatches] = useState<any[]>([]);
   const [submissions, setSubmissions] = useState<SubmissionData[]>([]);
   const [drafts, setDrafts] = useState<any[]>([]);
@@ -105,15 +104,13 @@ const Dashboard = () => {
       const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
       const thirtyDaysAgo = subDays(new Date(), 30).toISOString();
 
-      const [jobs, matchesCount, apps, docs, recentMatchRes, activityRes, allMatchRes, weekJobs, subsRes, draftsRes, recentJobsRes, sourcesRes, runsRes, rawJobsRes] = await Promise.all([
+      const [jobs, matchesCount, apps, docs, recentMatchRes, allMatchRes, weekJobs, subsRes, draftsRes, recentJobsRes, sourcesRes, runsRes, rawJobsRes] = await Promise.all([
         supabase.from('jobs').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
         supabase.from('job_matches').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('overall_score', 60),
         supabase.from('application_submissions').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
         supabase.from('master_documents').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
         supabase.from('job_matches').select('*, jobs(title, company)').eq('user_id', user.id)
           .order('scored_at', { ascending: false }).limit(5),
-        supabase.from('activity_log').select('*').eq('user_id', user.id)
-          .order('created_at', { ascending: false }).limit(10),
         supabase.from('job_matches').select('overall_score').eq('user_id', user.id),
         supabase.from('jobs').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('created_at', weekAgo),
         supabase.from('application_submissions').select('id, submission_status, submitted_at, response_received_at, follow_up_date, jobs(title, company)').eq('user_id', user.id),
@@ -138,7 +135,6 @@ const Dashboard = () => {
         thisWeekJobs: weekJobs.count ?? 0,
       });
       setRecentMatches(recentMatchRes.data ?? []);
-      setRecentActivity(activityRes.data ?? []);
       setAllMatches(allMatchRes.data ?? []);
       setSubmissions((subsRes.data as SubmissionData[]) ?? []);
       setDrafts(draftsRes.data ?? []);
@@ -540,7 +536,7 @@ const Dashboard = () => {
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+      <div className="mb-6">
         {/* Recent Matches */}
         <Card>
           <CardHeader>
@@ -569,39 +565,6 @@ const Dashboard = () => {
                       </Badge>
                     )}
                   </Link>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Activity Timeline */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Clock className="w-4 h-4 text-muted-foreground" />
-              Activity Timeline
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {recentActivity.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-8 text-center">
-                Activity will appear here.
-              </p>
-            ) : (
-              <div className="space-y-1">
-                {recentActivity.map((log) => (
-                  <div key={log.id} className="flex items-start gap-2.5 py-1.5">
-                    <div className="mt-1.5 w-2 h-2 rounded-full bg-primary/40 flex-shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm text-foreground leading-tight">
-                        <span className="font-medium capitalize">{log.action.replace(/_/g, ' ')}</span>
-                      </p>
-                      <p className="text-[10px] text-muted-foreground">
-                        {log.entity_type.replace(/_/g, ' ')} · {formatDistanceToNow(new Date(log.created_at), { addSuffix: true })}
-                      </p>
-                    </div>
-                  </div>
                 ))}
               </div>
             )}
